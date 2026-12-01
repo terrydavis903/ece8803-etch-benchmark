@@ -1,0 +1,1 @@
+{"random_s": 250.46, "bo_scalar_s": 536.74, "bo_con_s": 216.94, "robust_s": 199.65, "figures_draft_s": 8.39, "determinism_check_s": 25.97, "workers": 6, "threads": 4, "workers_note": "ticket specified 8x4; reduced to 6x4 to leave headroom for concurrent I-E-2", "cpu_count": 32, "date": "2026-12-01T02:42:08Z"}

@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+.pytest_cache/
+tools/
+*.egg-info/
+report/*.aux
+report/*.log
+report/*.bbl
+report/*.blg
+report/*.out
+
+# browser cookie exports (credentials)
+docs/*cookies*
+reference/peer_slides/

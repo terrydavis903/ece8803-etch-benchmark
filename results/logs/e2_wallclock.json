@@ -1,0 +1,74 @@
+{
+ "commands": [
+  {
+   "exit": 0,
+   "seconds": 89.5,
+   "arm": "agent",
+   "repeats": 1,
+   "start": 0
+  },
+  {
+   "exit": 0,
+   "seconds": 115.6,
+   "arm": "agent",
+   "repeats": 2,
+   "start": 1
+  },
+  {
+   "exit": 0,
+   "seconds": 260.4,
+   "arm": "agent_nohints",
+   "repeats": 3,
+   "start": 0
+  },
+  {
+   "exit": 0,
+   "seconds": 244,
+   "arm": "agent",
+   "repeats": 3,
+   "start": 3
+  },
+  {
+   "exit": 0,
+   "seconds": 223.5,
+   "arm": "agent_nohints",
+   "repeats": 3,
+   "start": 3
+  },
+  {
+   "exit": 0,
+   "seconds": 260.6,
+   "arm": "agent",
+   "repeats": 4,
+   "start": 6
+  },
+  {
+   "exit": 0,
+   "seconds": 125.4,
+   "arm": "agent_nohints",
+   "repeats": 4,
+   "start": 6
+  },
+  {
+   "cmd": "run --arm bo_warm --repeats 10",
+   "seconds": 24.8,
+   "exit": 0
+  },
+  {
+   "cmd": "robust --arms agent,agent_nohints,bo_warm --n 20",
+   "seconds": 118.0,
+   "exit": 0
+  },
+  {
+   "cmd": "figures --out results",
+   "seconds": 7.8,
+   "exit": 0
+  }
+ ],
+ "total_seconds": 1469.6,
+ "completed_runs": {
+  "agent": 10,
+  "agent_nohints": 10,
+  "bo_warm": 10
+ }
+}

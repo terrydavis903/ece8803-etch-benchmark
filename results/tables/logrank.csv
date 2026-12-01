@@ -1,0 +1,16 @@
+arm_a,arm_b,p
+random,bo_scalar,0.006897187765660006
+random,bo_con,2.1149831392760237e-14
+random,bo_warm,4.131643458571005e-10
+random,agent,1.7275765442780384e-10
+random,agent_nohints,6.808208689179262e-11
+bo_scalar,bo_con,1.3238675249602205e-12
+bo_scalar,bo_warm,2.988011419641028e-12
+bo_scalar,agent,9.416278502844815e-13
+bo_scalar,agent_nohints,2.814037269420382e-13
+bo_con,bo_warm,2.9880114196409754e-12
+bo_con,agent,9.416278502844815e-13
+bo_con,agent_nohints,2.814037269420382e-13
+bo_warm,agent,0.7080307721534274
+bo_warm,agent_nohints,0.9307939029991124
+agent,agent_nohints,0.7729020528120393

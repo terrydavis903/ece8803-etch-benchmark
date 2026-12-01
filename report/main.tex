@@ -1,0 +1,140 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{iftex}
+\ifXeTeX
+  \usepackage{fontspec}
+  \setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+\fi
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{siunitx}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{Benchmarking an Agentic Etch-Recipe Optimizer\\Against Bayesian Optimization}
+
+\author{\IEEEauthorblockN{Omar Hu}
+\IEEEauthorblockA{Georgia Tech\\
+ECE 8803-AI4, Fall 2026}}
+
+\maketitle
+
+\begin{abstract}
+We compare a tool-using Claude Opus 5.5 agent with random search and two Bayesian optimization (BO) baselines on a 2-D ViennaPS SF$_6$/O$_2$ trench-etch simulator with a three-part spec (depth, bow, taper) and a budget of 50 simulator calls. The objective is made deterministic with recipe-hashed seeds, so every arm sees the same landscape. The agent passed spec in 10/10 runs with a median first-pass call of 5, both with and without the causal hints in its tool description. Constrained BO passed in 10/30 runs by call 12 and 30/30 by call 50 (median 14). Scalar-loss BO passed in 11/30 runs and random search in 2/30. The agent's early advantage is therefore large and does not come from the tool-description hints. BO with feasibility modeling catches up in pass rate by call 24 but does not overtake the agent. A 20-seed re-check suggests that the hinted agent's recipes may sit closer to the spec edge than constrained BO's (descriptive, $N=10$). We discuss limitations and give an explicitly illustrative cost-to-target estimate.
+\end{abstract}
+
+\section{Introduction}
+Recipe development for plasma etch is expensive. Each learning cycle consumes test wafers, tool time and metrology. Kanarik et al.~\cite{kanarik2023} compared process engineers with BO on a virtual plasma-etch process. They found that BO alone was inefficient in the low-data regime, and that a ``human first, computer last'' strategy roughly halved cost-to-target (about \$105k to \$52k). Large language model (LLM) agents add a new option: a model that carries a general physics prior and can call a simulator as a tool. Fan et al.~\cite{agentictcad} report a related LLM multi-agent framework for TCAD that met 2\,nm nanosheet device specifications in 4.2\,h (vs.\ 7.1 days). In the course's Module~4 demo~\cite{khan2026}, a Claude agent passed a trench-etch spec at call~6, while 12 random calls never passed. The lecture slide predicted that ``Bayesian optimization will likely beat the agent at $n=50$'' and that the agent's prior ``may buy sample efficiency in the first ten runs and nothing after.'' This project tests those predictions with repeated runs, strong BO baselines, an ablation and a pre-specified analysis.
+
+\section{Problem and Simulator}
+\textbf{Process.} ViennaPS 4.6.2~\cite{viennaps2025} simulates a 2-D SF$_6$/O$_2$ etch of a Si trench 0.4\,\si{\micro\meter} wide under a 0.4\,\si{\micro\meter} hard mask (x-extent 1.0\,\si{\micro\meter}, reflective boundaries, grid 0.06\,\si{\micro\meter}, 250 rays per point, ion-energy sigma 10\,eV). There are six knobs: ion flux 1--50, etchant flux 100--5000, oxygen flux 1--1000, mean ion energy 50--300\,eV, ion exponent 50--1000 and duration 0.2--1.5\,min.
+
+\textbf{Spec and loss.} The spec is depth $1.50\pm0.05$\,\si{\micro\meter}, bow $\le 0.020$\,\si{\micro\meter} and $|\text{taper}|\le1.0^\circ$, with taper measured over 20--80\,\% of depth. The loss is
+$L=|d-1.5|/0.05+\max(0,b-0.02)/0.02+\max(0,|t|-1)/1$. A recipe passes if and only if the depth term is $\le1$ and the other two terms are 0.
+
+\textbf{Determinism.} ViennaPS ray tracing is stochastic by default. We measured a depth SD of 0.004--0.012\,\si{\micro\meter} over 30 repeats of one recipe. Each recipe is therefore clipped to its bounds, rounded, and simulated with seed $=\text{hash}(\text{recipe}) \bmod 2^{31}$ (common random numbers, CRN). The objective is then a fixed function, and a per-run cache is legitimate. Cache hits still consume budget.
+
+\textbf{NaN policy.} If bow or taper is NaN, each NaN term costs a penalty of 10, the recipe fails, and the record is flagged \texttt{failed}.
+
+\textbf{Notebook defects fixed.} The lecture notebook had eight known defects, and we removed seven of them. The eighth, grid quantization, remains and is listed under Limitations. Its history and cache were global and shared across methods. The agent budget was checked only at the top of the loop, so parallel tool calls could overshoot it. NaN terms received zero penalty because $\max(0,\text{NaN})=0$. Rays were unseeded. Recipes were clipped silently and logged unclipped. It also passed a sampling temperature that current models reject.
+
+\section{Methods}
+\textbf{Random} search samples log-uniformly on the three flux knobs and the ion exponent, and uniformly on the others. \textbf{BO-scalar} uses BoTorch~\cite{botorch2020} with a \texttt{SingleTaskGP} on $\log(1+L)$ and analytic LogEI~\cite{jones1998}. \textbf{BO-constrained} (bo\_con) fits a \texttt{ModelListGP} of three GPs on depth, bow and taper and maximizes LogProbabilityOfFeasibility over the three spec constraints (two of them two-sided)~\cite{gardner2014,gelbart2014}. Both BO arms map log-scaled fluxes and ion exponent to $[0,1]^6$, start from 8 scrambled Sobol points and then proceed sequentially with $q=1$. \textbf{BO-warm} (bo\_warm) replaces the Sobol design of bo\_con with the first 5 proposals of the paired agent run, and those calls count against its budget.
+
+\textbf{Agent.} Claude Opus 5.5 runs through the Claude Agent SDK 0.2.189 with one in-process MCP tool, \texttt{run\_etch\_process}. All built-in tools, settings, skills and user MCP servers are disabled. The system prompt and tool schema are taken verbatim from the lecture notebook. The tool's budget gate reserves a call index synchronously before any \texttt{await}, so parallel tool-use blocks cannot exceed 50 calls. Calls after a pass are rejected and logged. No sampling parameters are set. The \textbf{no-hints} arm keeps the same system prompt, tool name, knob names, units and ranges, but drops the causal clauses from the tool description: the taper sign convention, the bow and cd\_top interpretations (lateral excursion, mask undercut), the species roles (SF$_6$ radical, O$_2$ passivant), ``Higher = more directional beam'' and the ``costs wafer time'' line.
+
+\section{Experimental Protocol}
+The budget is $B=50$ calls, and each run stops at its first pass. Random, BO-scalar and bo\_con have 30 repeats each. The agent, no-hints and bo\_warm arms have 10 repeats each, with bo\_warm paired to the agent runs. The primary metric is the first-pass call, censored at $B$. Because censoring occurs only at $B$, the Kaplan--Meier (KM) curve reduces to the empirical fraction passed by call $n$. We report $P(\text{pass by } 12)$ and $P(\text{pass by } 50)$ with Wilson 95\,\% CIs, Fisher exact tests between arms, log-rank tests on whole curves, and a bootstrapped median first-pass call (2\,000 resamples). Each first-pass recipe is re-evaluated with 20 fresh random seeds. We call a recipe a ``robust pass'' if its pass fraction is $\hat P\ge0.8$. The hypotheses and their falsification rules were pre-specified in the project plan before the runs. H1: the agent passes more often than both BO arms by $n\le12$. H2: bo\_con catches up with or overtakes the agent by $n=50$. H3: the agent's early edge comes from the tool-description hints. H4: bo\_warm beats both of its parents.
+
+\section{Results}
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{../results/figures/final_profiles.pdf}
+\caption{First-pass profiles for each arm, overlaid on the depth window and the bow limit.}
+\label{fig:profiles}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../results/figures/km_pass_fraction.pdf}
+\caption{Fraction of runs that passed spec by simulator call $n$ (95\,\% Wilson bands). The bo\_warm curve lies under the agent curve.}
+\label{fig:km}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Pass rates (Wilson 95\,\% CI) and median first-pass call (bootstrap 95\,\% CI; $>50$ = censored).}
+\label{tab:pass}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lrccc}
+\toprule
+Arm & $N$ & $P$(pass by 12) & $P$(pass by 50) & Median \\
+\midrule
+random        & 30 & 0.03 [0.01, 0.17] & 0.07 [0.02, 0.21] & $>50$ \\
+bo\_scalar    & 30 & 0.07 [0.02, 0.21] & 0.37 [0.22, 0.54] & $>50$ [45, $>50$] \\
+bo\_con       & 30 & 0.33 [0.19, 0.51] & 1.00 [0.89, 1.00] & 14 [12.5, 15.5] \\
+bo\_warm      & 10 & 1.00 [0.72, 1.00] & 1.00 [0.72, 1.00] & 5 [5, 6] \\
+agent         & 10 & 1.00 [0.72, 1.00] & 1.00 [0.72, 1.00] & 5 [5, 6] \\
+agent\_nohints& 10 & 1.00 [0.72, 1.00] & 1.00 [0.72, 1.00] & 5 [4, 6] \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Fig.~\ref{fig:km} and Table~\ref{tab:pass} summarize the runs. Every agent run passed between calls 4 and 7. Every bo\_con run passed between calls 9 and 24. Fig.~\ref{fig:bsf} shows the best-so-far loss and Fig.~\ref{fig:profiles} the first-pass profiles.
+
+\textbf{H1 (supported).} By call 12 the agent passed 10/10 runs, bo\_con 10/30 (Fisher $p=4.4\times10^{-4}$) and BO-scalar 2/30 ($p=7.8\times10^{-8}$). The log-rank test of agent vs.\ bo\_con gives $p=9.4\times10^{-13}$.
+
+\textbf{H2 (falsified by its pre-specified criterion).} The pre-specified rule was that H2 fails if bo\_con's $P(\text{pass by }50)$ is lower than the agent's \emph{or} the KM curves never cross. The curves never cross, so H2 is falsified, although pass-rate parity at $n=50$ holds. bo\_con reached 30/30 by call 50 (vs.\ 10/10 for the agent, Fisher $p=1.0$), and its last run passed at call 24. It never overtakes the agent: the KM curves meet at 1.0 and never cross, and the median first-pass call is 14 vs.\ 5. BO-scalar reached only 11/30 by call 50, below the agent ($p=5.3\times10^{-4}$) and below bo\_con ($p=5.3\times10^{-8}$). Modeling the constraints separately is what makes BO competitive here. The slide's prediction that BO ``will likely beat the agent at $n=50$'' is not borne out. BO matches the agent's pass rate but not its speed.
+
+\textbf{H3 (falsified).} The no-hints agent also passed 10/10 runs with median 5 [4, 6] (log-rank vs.\ hinted $p=0.77$). The early edge does not come from the causal hints in the tool description. It must come from the model's own prior, which is still cued by the system prompt and knob names, or from familiarity with plasma-etch heuristics from training data.
+
+\textbf{H4 (not supported as stated).} bo\_warm passed 10/10 with median 5. However, the agent itself passed within its first 5 calls in 7 of the 10 paired runs. In those runs bo\_warm simply replays the agent's passing proposal, and CRN guarantees the same result. In the other 3 runs, bo\_warm's first BO proposal (call 6) passed, against agent first-pass calls of 7, 6 and 6. bo\_warm is indistinguishable from the agent (log-rank $p=0.71$). Its advantage over bo\_con at call 12 (10/10 vs.\ 10/30, $p=4.4\times10^{-4}$) is inherited from the agent's proposals. This matches the slide's ``helps at $n=10$, gone by $n=50$,'' but a fair test of warm starting would need a harder spec on which the agent does not finish within $k$ calls.
+
+\textbf{Robust re-check.} Table~\ref{tab:robust} shows the 20-seed re-evaluation. The hinted agent's first-pass recipes have a mean $\hat P$ of 0.815, compared with 0.89 for bo\_con, and 7/10 are robust vs.\ 26/30 for bo\_con. The no-hints agent has a mean of 0.89, but also 7/10 robust. The agent stops at the first recipe that passes, and that recipe can lie near the spec edge. bo\_con also stops at its first pass. A plausible explanation, which we did not test, is that its probability-of-feasibility acquisition favors points with more margin. With 10 runs per arm this difference is descriptive only.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../results/figures/best_so_far.pdf}
+\caption{Median best-so-far loss by simulator call $n$ (bands: interquartile range across runs). Runs stop at their first pass, so each curve is flat after it.}
+\label{fig:bsf}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{20-seed re-evaluation of each first-pass recipe.}
+\label{tab:robust}
+\begin{tabular}{lrcc}
+\toprule
+Arm & Runs & Mean $\hat P$ (SD) & Robust ($\hat P\ge0.8$) \\
+\midrule
+random        & 2  & 0.78 (0.32) & 0.50 \\
+bo\_scalar    & 11 & 0.79 (0.29) & 0.73 \\
+bo\_con       & 30 & 0.89 (0.20) & 0.87 \\
+bo\_warm      & 10 & 0.89 (0.20) & 0.90 \\
+agent         & 10 & 0.82 (0.14) & 0.70 \\
+agent\_nohints& 10 & 0.89 (0.17) & 0.70 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Failure modes and cost.} Simulator failures (NaN bow or taper) occurred in 1.4\,\% of random calls and 1.1\,\% of the calls in both BO arms, and in none of the agent calls. No proposal from any arm needed clipping. The budget gate rejected one call, a tool call issued after a pass in agent run r07. Agent runs took a median of 6 turns and 76\,s (hinted) or 59\,s (no-hints) of wall-clock time, compared with 35\,s per bo\_con run. The SDK reported a list-price estimate of \$0.073 per hinted run (median) and \$1.44 for all 20 agent runs.
+
+\section{Limitations}
+The simulator is 2-D, and there is one spec, one process and one model. The 0.06\,\si{\micro\meter} grid is coarser than the 0.020\,\si{\micro\meter} bow limit, so the metrics are quantized and the loss is piecewise flat. CRN makes ``pass'' a property of a seeded evaluation, and the robust re-check shows that some passes do not survive reseeding. Ten agent repeats per arm give wide CIs (the lower Wilson bound at 10/10 is 0.72). The agent ran on a subscription, so repeats were limited by the usage window. All 20 planned agent runs completed, none were cut, and the 20 agent runs took 1\,470\,s of wall-clock time in total. The agent's first calls are nearly identical across repeats: hinted runs started from (20, 1500, 100--200, 150, 300--500, 0.8) and no-hints runs from (20, 1500--2000, 100--200, 150, 300--400, 0.8). The 10 repeats therefore sample one strategy rather than diverse ones. A BO run started from a textbook default recipe would be the natural control, and it was not run. The model may know plasma-etch heuristics from its training data, and the no-hints ablation cannot rule this out. The infeasible-spec, noisy-objective and 3-D extensions were not run.
+
+\section{Business Impact (illustrative)}
+All figures in this section are \emph{assumptions} applied to the measured gap in median first-pass call. They are not measurements. \emph{Assumption 1:} one simulator call stands for one test-wafer learning cycle at about \$20k (Smith, TEL~\cite{guestlectures}). On that basis, cost-to-target would be about $5\times\$20\text{k}=\$100\text{k}$ for the agent and $14\times\$20\text{k}=\$280\text{k}$ for bo\_con, a saving of 9 cycles or about \$180k. BO-scalar's median is censored above 50 calls, which would mean more than \$1.0M to target, or more than \$900k beyond the agent, under the same assumption. \emph{Assumption 2:} Kelkar (AMAT) values saving 1 of 5 lab trips at 20\,\%. Nine fewer cycles out of 14 is 64\,\% fewer trips on that scale. \emph{Assumption 3:} at about one day of fab turn per cycle, the target is reached about 9 days sooner. \emph{Assumption 4:} Melvin (Synopsys) puts 1\,\% yield at about \$15M. We do not convert our results into yield, but this figure shows the scale at which earlier process learning matters. Kanarik et al.~\cite{kanarik2023} report that an expert-first strategy halved cost-to-target. Here the LLM agent plays the expert, and the assumed reduction relative to bo\_con is 64\,\%. The agent's own compute (\$0.07 per run, list-price estimate) is negligible next to Assumption~1.
+
+\section{Disclosures}
+(1) AI use: Claude Code was used to write and review the code and to draft this report and the slides. The author is responsible for the final content. Besides the agent model, Claude Code made one small auxiliary claude-haiku-5-5 call per run (about 1.2k input and 16 output tokens, visible in \texttt{model\_usage}). All recipe reasoning and tool calls came from claude-opus-5-5. (2) The agent arms ran on the author's personal Claude Code subscription through OAuth, not an API key, as a personal research script on the author's own machine. The \texttt{total\_cost\_usd} values are list-price estimates reported by the SDK, not bills. The public demo (Rl{https://huggingface.co/spaces/poprer656sad/etch-benchmark}) replays the saved logs and never calls Claude.
+
+\section{Conclusion}
+On this 2-D etch benchmark, a Claude Opus 5.5 agent reached spec in a median of 5 calls in every run, with or without causal hints. Constrained BO matched its pass rate only after up to 24 calls (median 14), and scalar-loss BO did not. The agent's advantage is sample efficiency, not final pass rate. The hinted agent's recipes may sit closer to the spec edge (descriptive with $N=10$; the no-hints agent's mean $\hat P$ of 0.885 equals bo\_con's 0.89), which argues for pairing it with a BO refinement step that optimizes for margin.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

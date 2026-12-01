@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "etchbench"
+version = "0.1.0"
+description = "Benchmark of a Claude agent vs Bayesian optimization on a ViennaPS SF6/O2 trench etch"
+requires-python = ">=3.13"
+dependencies = [
+    "viennaps==4.6.2",
+    "viennals==5.8.5",
+    "numpy==2.5.5",
+    "scipy==1.18.1",
+    "pandas==2.3.3",
+    "matplotlib==3.11.2",
+    "torch==2.15.0",
+    "botorch==0.18.1",
+    "gpytorch==1.15.2",
+]
+
+[project.optional-dependencies]
+agent = ["claude-agent-sdk==0.2.189"]
+dev = [
+    "pytest==9.2.0",
+    "nbconvert==7.17.2",
+    "nbclient==0.11.0",
+    "ipykernel==7.4.0",
+    "python-pptx==1.0.2",
+    "gradio==6.32.0",
+]
+
+[tool.setuptools]
+packages = ["etchbench"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["llm: makes a real Claude call (never run by default)"]
+addopts = "-m 'not llm'"

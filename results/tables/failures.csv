@@ -1,0 +1,7 @@
+arm,runs,n_calls,failed_rate,clipped_rate,rejected,rejected_per_run
+random,30,1419,0.014094432699083862,0.0,0,0.0
+bo_scalar,30,1249,0.01120896717373899,0.0,0,0.0
+bo_con,30,444,0.01126126126126126,0.0,0,0.0
+bo_warm,10,52,0.0,0.0,0,0.0
+agent,10,53,0.0,0.0,1,0.1
+agent_nohints,10,51,0.0,0.0,0,0.0
