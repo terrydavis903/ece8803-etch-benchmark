@@ -1,4 +1,4 @@
-"""Gradio demo: replay logged benchmark runs, run random/BO live on ViennaPS, and browse the results.
+"""Gradio demo: simulate one recipe, replay logged benchmark runs, run random/BO live on ViennaPS, and browse the results.
 
 Agent runs are replayed from results/runs/agent*/ (records plus messages.jsonl). The app never calls Claude.
 """
@@ -18,11 +18,31 @@ from etchbench import runlog, sim
 from etchbench.analysis import AGENT_ARMS, ARM_STYLE, FILL, GRAY, LOSS_FLOOR, RED, apply_style
 from etchbench.optimizers import BOConstrained, BOScalar, RandomSearch
 from etchbench.runlog import ARMS, RunSpec
-from etchbench.space import KNOBS
+from etchbench.space import BOUNDS, KNOBS
 
 RESULTS = REPO / "results"
 RUNS = RESULTS / "runs"
 LIVE_ARMS = {"random": RandomSearch, "bo_scalar": BOScalar, "bo_con": BOConstrained}
+KNOB_LABELS = {
+    "ion_flux": "Ion flux (10¹⁵ cm⁻² s⁻¹)",
+    "etchant_flux": "SF6 etchant flux (10¹⁵ cm⁻² s⁻¹)",
+    "oxygen_flux": "O2 passivant flux (10¹⁵ cm⁻² s⁻¹)",
+    "mean_ion_energy": "Mean ion energy (eV)",
+    "ion_exponent": "Ion angular exponent (higher = more directional)",
+    "duration": "Etch time (min)",
+}
+PRESETS = {
+    "Agent's passing recipe (agent-r00, call 5)": dict(ion_flux=20.0, etchant_flux=1500.0, oxygen_flux=800.0,
+                                                       mean_ion_energy=150.0, ion_exponent=600.0, duration=0.65),
+    "Too little O2: bowed sidewalls": dict(ion_flux=20.0, etchant_flux=1500.0, oxygen_flux=50.0,
+                                           mean_ion_energy=150.0, ion_exponent=600.0, duration=0.65),
+    "Too short: shallow trench": dict(ion_flux=20.0, etchant_flux=1500.0, oxygen_flux=800.0,
+                                      mean_ion_energy=150.0, ion_exponent=600.0, duration=0.3),
+}
+SCOPE = ("**Scope.** 2-D feature-scale ViennaPS SF6/O2 model of one 400 nm trench under a 400 nm mask "
+         "(grid 0.06 µm, 250 rays per point, ray seed fixed per recipe). Inputs are limited to the benchmark bounds. "
+         "Fluxes are model inputs, not tool set points: the result is a simulated profile, not a calibrated "
+         "prediction for a real chamber.")
 
 apply_style()
 
@@ -176,6 +196,27 @@ def live(arm: str, budget: int, seed: int):
             break
 
 
+def try_recipe(*values: float):
+    """Simulate one recipe and score it against the spec, criterion by criterion."""
+    res = sim.Objective()(dict(zip(KNOBS, values, strict=True)))
+    rows = [
+        ("depth", res.depth, "µm", f"{sim.TARGET['depth']} ± {sim.TARGET['depth_tol']}", abs(res.depth - sim.TARGET['depth']) <= sim.TARGET['depth_tol']),
+        ("bow", res.bow, "µm", f"≤ {sim.TARGET['bow_max']}", res.bow <= sim.TARGET['bow_max']),
+        ("taper", res.taper_deg, "°", f"|taper| ≤ {sim.TARGET['taper_max']}", abs(res.taper_deg) <= sim.TARGET['taper_max']),
+        ("top CD", res.cd_top, "µm", "not in spec (mask opening is 0.4)", None),
+    ]
+    table = pd.DataFrame(rows, columns=["metric", "value", "unit", "spec", "meets spec"])
+    verdict = ("**PASS**: meets all three specs." if res.passed else
+               "**Simulation failed** (no measurable trench); try a longer or stronger etch." if res.failed else
+               f"**FAIL**: loss {res.loss:.2f} (0 means dead on target).")
+    shown = dict(call=1, profile=res.profile, passed=res.passed, failed=res.failed)
+    return profile_figure([shown], "agent"), table, f"{verdict} Simulated in {res.sim_s:.1f} s."
+
+
+def load_preset(name: str):
+    return [PRESETS[name][k] for k in KNOBS]
+
+
 def results_view():
     figures = sorted((RESULTS / "figures").glob("*.png"))
     table_path = RESULTS / "tables" / "pass_rates.csv"
@@ -189,6 +230,20 @@ with gr.Blocks(title="Etch recipe benchmark") as demo:
                 f"ViennaPS SF6/O2 trench etch. Spec: depth {sim.TARGET['depth']} ± {sim.TARGET['depth_tol']} µm, "
                 f"bow ≤ {sim.TARGET['bow_max']} µm, |taper| ≤ {sim.TARGET['taper_max']}°. "
                 "Agent runs are replays of logged runs; this app never calls Claude.")
+    with gr.Tab("Try a recipe"):
+        gr.Markdown(SCOPE)
+        with gr.Row():
+            with gr.Column():
+                t_preset = gr.Dropdown(list(PRESETS), label="Start from a preset (optional)")
+                t_knobs = [gr.Slider(*BOUNDS[k], value=PRESETS[next(iter(PRESETS))][k], label=KNOB_LABELS[k])
+                           for k in KNOBS]
+                t_run = gr.Button("Simulate", variant="primary")
+            with gr.Column():
+                t_verdict = gr.Markdown()
+                t_profile = gr.Plot(label="Profile")
+                t_table = gr.Dataframe(label="Virtual metrology vs spec")
+        t_preset.input(load_preset, t_preset, t_knobs)
+        t_run.click(try_recipe, t_knobs, [t_profile, t_table, t_verdict], api_name="try_recipe")
     with gr.Tab("Replay"):
         with gr.Row():
             arm_dd = gr.Dropdown(label="Arm")
