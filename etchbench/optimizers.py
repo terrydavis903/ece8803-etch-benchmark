@@ -1,6 +1,6 @@
 """Ask/tell optimizers on the [0,1]^6 recipe cube: random search, BO on the scalar loss, constrained BO."""
 import math
-from typing import Callable, Mapping, Protocol, Sequence
+from typing import Mapping, Protocol, Sequence
 
 import numpy as np
 import torch
@@ -13,23 +13,23 @@ from botorch.optim import optimize_acqf
 from botorch.utils.sampling import draw_sobol_samples
 from gpytorch.mlls import ExactMarginalLogLikelihood
 
-from etchbench.sim import TARGET, EvalResult
+from etchbench.sim import SPECS, EvalResult, Spec
 from etchbench.space import KNOBS, from_unit, to_unit
 
 DTYPE = torch.double
 UNIT_BOUNDS = torch.stack([torch.zeros(len(KNOBS), dtype=DTYPE), torch.ones(len(KNOBS), dtype=DTYPE)])
-# The spec as constraints on the outcomes (0 depth, 1 bow, 2 taper_deg); two-sided bounds are native.
-SPEC_CONSTRAINTS = {
-    0: (TARGET["depth"] - TARGET["depth_tol"], TARGET["depth"] + TARGET["depth_tol"]),
-    1: (None, TARGET["bow_max"]),
-    2: (-TARGET["taper_max"], TARGET["taper_max"]),
-}
-# Plan §2 NaN policy for BOConstrained: "worst" per outcome is the value that violates the spec most.
-WORST_KEY: tuple[Callable[[float], float], ...] = (
-    lambda depth: abs(depth - TARGET["depth"]),
-    lambda bow: bow,
-    lambda taper: abs(taper),
-)
+
+
+def spec_constraints(spec: Spec) -> dict[int, tuple[float | None, float]]:
+    """The spec as constraints on the outcomes (0 depth, 1 bow, 2 taper_deg); two-sided bounds are native."""
+    return {0: (spec.depth - spec.depth_tol, spec.depth + spec.depth_tol),
+            1: (None, spec.bow_max),
+            2: (-spec.taper_max, spec.taper_max)}
+
+
+def violation(spec: Spec, j: int, v: float) -> float:
+    """How far outcome j sits from the spec's centre; the NaN policy's "worst" value maximizes it."""
+    return (abs(v - spec.depth), v, abs(v))[j]
 
 
 class Optimizer(Protocol):
@@ -101,7 +101,10 @@ class _BO:
 
 
 class BOScalar(_BO):
-    """GP on −log1p(loss), maximized with LogExpectedImprovement."""
+    """GP on −log1p(loss), maximized with LogExpectedImprovement.
+
+    The spec enters only through the loss the Objective already computed, so none is stored here.
+    """
 
     def __init__(self, seed: int, n_init: int = 8):
         super().__init__(seed, n_init)
@@ -124,6 +127,11 @@ class BOScalar(_BO):
 class BOConstrained(_BO):
     """ModelListGP on (depth, bow, taper_deg), maximizing LogProbabilityOfFeasibility of the spec."""
 
+    def __init__(self, seed: int, n_init: int = 8, initial: Sequence[Mapping[str, float]] = (),
+                 spec: Spec = SPECS["main"]):
+        super().__init__(seed, n_init, initial)
+        self.spec = spec
+
     def _outcomes(self, res: EvalResult) -> list[float]:
         # Plan §2 NaN policy: impute the worst finite value seen so far per outcome; with none yet,
         # keep NaN so _acquisition leaves the point out of that outcome's training set.
@@ -131,7 +139,7 @@ class BOConstrained(_BO):
         for j, v in enumerate((res.depth, res.bow, res.taper_deg)):
             if math.isnan(v):
                 seen = [y[j] for y in self.Y if not math.isnan(y[j])]
-                v = max(seen, key=WORST_KEY[j], default=math.nan)
+                v = max(seen, key=lambda y: violation(self.spec, j, y), default=math.nan)
             row.append(v)
         return row
 
@@ -142,4 +150,4 @@ class BOConstrained(_BO):
         for j in range(y.shape[1]):
             keep = ~torch.isnan(y[:, j])
             gps.append(_fit_gp(x[keep], y[keep, j]))
-        return LogProbabilityOfFeasibility(ModelListGP(*gps), constraints=SPEC_CONSTRAINTS)
+        return LogProbabilityOfFeasibility(ModelListGP(*gps), constraints=spec_constraints(self.spec))

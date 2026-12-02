@@ -25,24 +25,27 @@ from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, CLIConnectio
 
 from etchbench import runlog, sim
 from etchbench.runlog import RunPaths, RunSpec
-from etchbench.sim import TARGET, EvalResult
+from etchbench.sim import EvalResult, Spec
 from etchbench.space import KNOBS
 
 MODEL = "claude-opus-5-5"
 TOOL_NAME = "run_etch_process"
 ALLOWED_TOOL = f"mcp__etch__{TOOL_NAME}"
 
-SYSTEM = f"""You are a plasma etch process engineer tuning an SF6/O2 recipe on a digital twin.
+
+def system_prompt(spec: Spec) -> str:
+    return f"""You are a plasma etch process engineer tuning an SF6/O2 recipe on a digital twin.
 
 TARGET SPEC
-  trench depth  = {TARGET['depth']} +/- {TARGET['depth_tol']} um
-  bow           <= {TARGET['bow_max']} um
-  |taper_deg|   <= {TARGET['taper_max']} deg
+  trench depth  = {spec.depth} +/- {spec.depth_tol} um
+  bow           <= {spec.bow_max} um
+  |taper_deg|   <= {spec.taper_max} deg
 
 You have a hard budget of simulation calls. Work like an engineer, not a random sampler:
 run a baseline, form a hypothesis about which knob moves which metric, change one thing at a
 time when the causality is unclear, and only then co-optimize. Briefly state your reasoning
 before each call. Stop and summarize the moment a recipe passes."""
+
 
 TOOL_HINTED = (
     "Run one feature-scale SF6/O2 plasma etch simulation of a 400 nm masked Si trench "
@@ -238,7 +241,8 @@ def run_agent(spec: RunSpec, out_dir: Path, *, fresh: bool = False, query_fn=Non
         return prior
 
     sim.set_threads(os.cpu_count())
-    etch_tool = EtchTool(spec, sim.Objective(), paths)
+    target = sim.SPECS[spec.spec_name]
+    etch_tool = EtchTool(spec, sim.Objective(target), paths)
     session_id = None
     if not fresh and (paths.summary.exists() or paths.messages.exists() or paths.records.exists()):
         session_id = ((prior or {}).get("agent") or {}).get("session_id") \
@@ -257,7 +261,7 @@ def run_agent(spec: RunSpec, out_dir: Path, *, fresh: bool = False, query_fn=Non
 
     async def attempt(cli: str | None) -> _Session:
         options = ClaudeAgentOptions(
-            model=MODEL, system_prompt=SYSTEM, tools=[],
+            model=MODEL, system_prompt=system_prompt(target), tools=[],
             mcp_servers={"etch": server}, strict_mcp_config=True,
             allowed_tools=[ALLOWED_TOOL], setting_sources=[], skills=[],
             max_turns=spec.budget + 10, cwd=str(paths.records.parent), resume=session_id,

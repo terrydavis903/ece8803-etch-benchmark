@@ -1,0 +1,12 @@
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+done agent-r00: n_calls=5 first_pass_call=5
+done agent-r01: n_calls=25 first_pass_call=25
+done agent-r02: n_calls=6 first_pass_call=6
+done agent-r03: n_calls=10 first_pass_call=10
+done agent-r04: n_calls=5 first_pass_call=5
+done agent-r05: n_calls=9 first_pass_call=9
+done agent-r06: n_calls=9 first_pass_call=9
+done agent-r07: n_calls=12 first_pass_call=12
+done agent-r08: n_calls=7 first_pass_call=7
+done agent-r09: n_calls=9 first_pass_call=9

@@ -14,7 +14,7 @@ from matplotlib.figure import Figure
 from scipy import stats
 
 from etchbench.runlog import ARMS, load_records, load_summaries
-from etchbench.sim import TARGET, TRENCH_W
+from etchbench.sim import SPECS, TRENCH_W, Spec
 from etchbench.space import KNOBS, Recipe, to_unit
 
 NAVY, TEAL, GOLD, RED, GRAY, FILL = "#003057", "#008C95", "#A87900", "#A4343A", "#54585A", "#CFE6E8"
@@ -211,7 +211,7 @@ def fig_h3_ablation(runs: pd.DataFrame) -> Figure | None:
     return fig
 
 
-def fig_final_profiles(runs: pd.DataFrame, calls: pd.DataFrame) -> Figure | None:
+def fig_final_profiles(runs: pd.DataFrame, calls: pd.DataFrame, spec: Spec = SPECS["main"]) -> Figure | None:
     if calls.empty:
         return None
     first = calls[calls["passed"] & calls["run_id"].isin(set(runs["run_id"]))].sort_values("call").groupby("run_id").head(1)
@@ -219,8 +219,8 @@ def fig_final_profiles(runs: pd.DataFrame, calls: pd.DataFrame) -> Figure | None
     if not arms:
         return None
     fig, axes = plt.subplots(1, len(arms), figsize=(2.6 * len(arms) + 0.6, 3.8), sharey=True, squeeze=False)
-    lo, hi = TARGET["depth"] - TARGET["depth_tol"], TARGET["depth"] + TARGET["depth_tol"]
-    bow_x = TRENCH_W / 2 + TARGET["bow_max"]
+    lo, hi = spec.depth - spec.depth_tol, spec.depth + spec.depth_tol
+    bow_x = TRENCH_W / 2 + spec.bow_max
     for ax, arm in zip(axes[0], arms):
         ax.axhspan(-hi, -lo, color=FILL, label="depth spec")
         for x in (-bow_x, bow_x):
@@ -303,7 +303,7 @@ def _save(fig: Figure, figures: Path, name: str) -> list[Path]:
     return out
 
 
-def make_all(out_dir: Path, dest: Path) -> list[Path]:
+def make_all(out_dir: Path, dest: Path, spec: Spec = SPECS["main"]) -> list[Path]:
     """Write every plan §4 figure (png + pdf) and table (csv) whose input arms exist under out_dir."""
     apply_style()
     runs, calls, robust = load(out_dir)
@@ -312,7 +312,7 @@ def make_all(out_dir: Path, dest: Path) -> list[Path]:
     tables.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     for name, fig in (("km_pass_fraction", fig_km(runs)), ("best_so_far", fig_best_so_far(runs, calls)),
-                      ("h3_ablation", fig_h3_ablation(runs)), ("final_profiles", fig_final_profiles(runs, calls)),
+                      ("h3_ablation", fig_h3_ablation(runs)), ("final_profiles", fig_final_profiles(runs, calls, spec)),
                       ("trajectories", fig_trajectories(runs, calls)), ("agent_usage", fig_agent_usage(runs)),
                       ("failure_modes", fig_failure_modes(runs))):
         if fig is not None:

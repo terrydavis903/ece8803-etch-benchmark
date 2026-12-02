@@ -2,6 +2,7 @@ import functools
 import json
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,7 +10,7 @@ import numpy as np
 import etchbench
 from etchbench import runlog, runner
 from etchbench.runlog import RunSpec
-from etchbench.sim import EvalResult, score
+from etchbench.sim import SPECS, EvalResult, score
 from etchbench.space import clip_round
 
 RECORD_KEYS = {"run_id", "arm", "repeat", "call", "source", "proposed", "recipe", "clipped", "seed",
@@ -21,15 +22,16 @@ SUMMARY_KEYS = {"run_id", "arm", "repeat", "seed", "budget", "status", "n_calls"
 
 
 class FakeObjective:
-    """Scripted depths per call, flat sidewalls: loss = |depth - 1.5| / 0.05, passing at depth 1.5."""
+    """Scripted depths per call, flat sidewalls: under the main spec loss = |depth - 1.5| / 0.05."""
 
-    def __init__(self, depths=(2.0, 1.7, 1.9, 1.5)):
+    def __init__(self, spec=SPECS["main"], depths=(2.0, 1.7, 1.9, 1.5)):
+        self.spec = spec
         self.depths = iter(depths)
 
     def __call__(self, raw) -> EvalResult:
         recipe, clipped = clip_round(raw)
         m = dict(depth=next(self.depths, 2.0), bow=0.0, taper_deg=0.0, cd_top=0.4)
-        return EvalResult(recipe=recipe, clipped=clipped, seed=0, cached=False, **m, **score(m),
+        return EvalResult(recipe=recipe, clipped=clipped, seed=0, cached=False, **m, **score(m, self.spec),
                           profile=np.zeros((3, 2)), sim_s=0.0)
 
 
@@ -73,7 +75,23 @@ def test_run_optimizer_censored_at_budget(tmp_path):
     summary = runner.run_optimizer(spec, tmp_path, objective_factory=FakeObjective)
     assert summary["n_calls"] == 3
     assert summary["first_pass_call"] is None
-    assert summary["best_loss"] == score(dict(depth=1.7, bow=0.0, taper_deg=0.0))["loss"]
+    assert summary["best_loss"] == score(dict(depth=1.7, bow=0.0, taper_deg=0.0), SPECS["main"])["loss"]
+
+
+def test_corner_spec_writes_under_corner_dir(tmp_path):
+    spec = RunSpec("random", 0, budget=4, spec_name="shallow")
+    summary = runner.run_optimizer(spec, tmp_path, objective_factory=FakeObjective)
+    assert runlog.paths(tmp_path, spec).summary == tmp_path / "corner/shallow/runs/random/random-r00.summary.json"
+    assert runlog.paths(tmp_path, spec).summary.exists()
+    assert not (tmp_path / "runs").exists()
+    assert summary["spec"] == "shallow"
+    assert summary["first_pass_call"] is None  # depth 1.5 passes main, not shallow (0.80 um)
+    assert runlog.paths(tmp_path, RunSpec("random", 0)).summary == tmp_path / "runs/random/random-r00.summary.json"
+
+
+def test_bo_con_takes_the_run_spec():
+    opt = runner.make_optimizer(RunSpec("bo_con", 0, spec_name="shallow"), Path("."))
+    assert opt.spec == SPECS["shallow"]
 
 
 def test_run_matrix_skips_completed_runs(tmp_path, monkeypatch, capsys):

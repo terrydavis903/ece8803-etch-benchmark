@@ -1,0 +1,46 @@
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+done random-r00: n_calls=5 first_pass_call=5 best_loss=0.07
+done random-r01: n_calls=50 first_pass_call=None best_loss=3.258
+done random-r02: n_calls=50 first_pass_call=None best_loss=1.528
+done random-r03: n_calls=50 first_pass_call=None best_loss=1.076
+done random-r04: n_calls=50 first_pass_call=None best_loss=3.552
+done random-r05: n_calls=50 first_pass_call=None best_loss=4.187
+done random-r06: n_calls=50 first_pass_call=None best_loss=3.018
+done random-r07: n_calls=50 first_pass_call=None best_loss=3.381
+done random-r08: n_calls=50 first_pass_call=None best_loss=1.85
+done random-r09: n_calls=50 first_pass_call=None best_loss=3.156
+done random-r10: n_calls=50 first_pass_call=None best_loss=3.798
+done random-r11: n_calls=50 first_pass_call=None best_loss=5.485
+done random-r12: n_calls=50 first_pass_call=None best_loss=2.626
+done random-r13: n_calls=50 first_pass_call=None best_loss=3.785
+done random-r14: n_calls=50 first_pass_call=None best_loss=4.572
+done random-r15: n_calls=50 first_pass_call=None best_loss=3.139
+done random-r16: n_calls=50 first_pass_call=None best_loss=3.929
+done random-r17: n_calls=50 first_pass_call=None best_loss=1.648
+done random-r18: n_calls=16 first_pass_call=16 best_loss=0.584
+done random-r19: n_calls=50 first_pass_call=None best_loss=2.187
+done random-r20: n_calls=50 first_pass_call=None best_loss=3.041
+done random-r21: n_calls=50 first_pass_call=None best_loss=3.056
+done random-r22: n_calls=50 first_pass_call=None best_loss=4.364
+done random-r23: n_calls=50 first_pass_call=None best_loss=2.569
+done random-r24: n_calls=50 first_pass_call=None best_loss=3.187
+done random-r25: n_calls=50 first_pass_call=None best_loss=3.445
+done random-r26: n_calls=50 first_pass_call=None best_loss=2.504
+done random-r27: n_calls=50 first_pass_call=None best_loss=3.526
+done random-r28: n_calls=50 first_pass_call=None best_loss=4.072
+done random-r29: n_calls=50 first_pass_call=None best_loss=3.228

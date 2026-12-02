@@ -15,28 +15,34 @@ AGENT_ARMS = ("agent", "agent_nohints")
 WARM_START = 5
 
 
+def _agent_twin(spec: RunSpec) -> RunSpec:
+    """The agent run whose first recipes warm-start this bo_warm run."""
+    return RunSpec("agent", spec.repeat, spec_name=spec.spec_name)
+
+
 def make_optimizer(spec: RunSpec, out_dir: Path) -> Optimizer:
     if spec.arm == "random":
         return RandomSearch(spec.seed)
     if spec.arm == "bo_scalar":
         return BOScalar(spec.seed)
     if spec.arm == "bo_con":
-        return BOConstrained(spec.seed)
+        return BOConstrained(spec.seed, spec=sim.SPECS[spec.spec_name])
     if spec.arm == "bo_warm":
-        agent_records = runlog.load_records(runlog.paths(out_dir, RunSpec("agent", spec.repeat)).records)
-        return BOConstrained(spec.seed, initial=[rec["recipe"] for rec in agent_records[:WARM_START]])
+        agent_records = runlog.load_records(runlog.paths(out_dir, _agent_twin(spec)).records)
+        return BOConstrained(spec.seed, initial=[rec["recipe"] for rec in agent_records[:WARM_START]],
+                             spec=sim.SPECS[spec.spec_name])
     raise ValueError(f"no optimizer for arm {spec.arm!r}")
 
 
 def run_optimizer(spec: RunSpec, out_dir: Path,
-                  objective_factory: Callable[[], sim.Objective] = sim.Objective) -> dict:
+                  objective_factory: Callable[[sim.Spec], sim.Objective] = sim.Objective) -> dict:
     """Run one non-agent run from scratch: ask, evaluate, tell, log, stop at the first pass."""
     paths = runlog.paths(out_dir, spec)
     paths.records.unlink(missing_ok=True)
     paths.summary.unlink(missing_ok=True)
     t0 = time.perf_counter()
     opt = make_optimizer(spec, out_dir)
-    obj = objective_factory()
+    obj = objective_factory(sim.SPECS[spec.spec_name])
     records: list[dict] = []
     best_loss = float("inf")
     for call in range(1, spec.budget + 1):
@@ -87,10 +93,10 @@ def _run_agents(specs: list[RunSpec], out_dir: Path, fresh: bool) -> int:
 
 
 def run_matrix(arm: str, repeats: Iterable[int], budget: int, out_dir: Path,
-               workers: int = 8, threads: int = 4, fresh: bool = False) -> int:
+               workers: int = 8, threads: int = 4, fresh: bool = False, spec_name: str = "main") -> int:
     """Run every repeat of one arm; return a process exit code (0 ok, 3 agent rate limited or error)."""
     out_dir = Path(out_dir)
-    specs = [RunSpec(arm, r, budget) for r in repeats]
+    specs = [RunSpec(arm, r, budget, spec_name) for r in repeats]
     if arm in AGENT_ARMS:
         return _run_agents(specs, out_dir, fresh)
 
@@ -98,7 +104,7 @@ def run_matrix(arm: str, repeats: Iterable[int], budget: int, out_dir: Path,
     for spec in specs:
         if not fresh and _is_complete(out_dir, spec):
             print(f"skip {spec.run_id}")
-        elif arm == "bo_warm" and not _is_complete(out_dir, RunSpec("agent", spec.repeat)):
+        elif arm == "bo_warm" and not _is_complete(out_dir, _agent_twin(spec)):
             print(f"skip {spec.run_id} (agent run incomplete)")
         else:
             todo.append((spec, out_dir))

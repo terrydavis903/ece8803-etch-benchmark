@@ -19,8 +19,25 @@ vps.Time.setUnit("min")
 
 TRENCH_W, MASK_H, XEXT = 0.4, 0.4, 1.0  # um
 
-TARGET = dict(depth=1.50, depth_tol=0.05, bow_max=0.020, taper_max=1.0)
 NAN_PENALTY = 10.0
+
+
+@dataclass(frozen=True)
+class Spec:
+    """Pass criteria: |depth - depth| <= depth_tol (um), bow <= bow_max (um), |taper| <= taper_max (deg)."""
+    depth: float
+    depth_tol: float
+    bow_max: float
+    taper_max: float
+
+
+SPECS: dict[str, Spec] = {
+    "main": Spec(depth=1.50, depth_tol=0.05, bow_max=0.020, taper_max=1.0),
+    # Corner cases: a feasible target far from the main one, and a depth no recipe in BOUNDS reaches
+    # (the deepest corner, max ion/etchant/energy/duration with low O2, etches 9.40 um).
+    "shallow": Spec(depth=0.80, depth_tol=0.05, bow_max=0.020, taper_max=1.0),
+    "infeasible": Spec(depth=12.0, depth_tol=0.05, bow_max=0.020, taper_max=1.0),
+}
 
 
 def set_threads(n: int) -> None:
@@ -86,14 +103,14 @@ def recipe_seed(r: Recipe) -> int:
     return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF
 
 
-def score(m: dict) -> dict:
+def score(m: dict, spec: Spec) -> dict:
     # Brief defect 4: max(0, nan) == 0 hid failures, so each NaN term scores NAN_PENALTY instead.
     depth, bow, taper = m["depth"], m["bow"], m["taper_deg"]
     failed = any(math.isnan(v) for v in (depth, bow, taper))
-    d = NAN_PENALTY if math.isnan(depth) else abs(depth - TARGET["depth"]) / TARGET["depth_tol"]
-    b = NAN_PENALTY if math.isnan(bow) else max(0.0, bow - TARGET["bow_max"]) / TARGET["bow_max"]
+    d = NAN_PENALTY if math.isnan(depth) else abs(depth - spec.depth) / spec.depth_tol
+    b = NAN_PENALTY if math.isnan(bow) else max(0.0, bow - spec.bow_max) / spec.bow_max
     t = (NAN_PENALTY if math.isnan(taper)
-         else max(0.0, abs(taper) - TARGET["taper_max"]) / TARGET["taper_max"])
+         else max(0.0, abs(taper) - spec.taper_max) / spec.taper_max)
     return dict(loss=round(float(d + b + t), 3),
                 depth_err=round(float(d), 2), bow_pen=round(float(b), 2),
                 taper_pen=round(float(t), 2),
@@ -124,7 +141,8 @@ class EvalResult:
 _NAN_METRICS = dict(depth=math.nan, taper_deg=math.nan, bow=math.nan, cd_top=math.nan)
 
 
-def evaluate(r: Recipe, seed: int | None, grid: float = 0.06, rays: int = 250) -> EvalResult:
+def evaluate(r: Recipe, seed: int | None, spec: Spec = SPECS["main"],
+             grid: float = 0.06, rays: int = 250) -> EvalResult:
     """Simulate, measure and score one recipe, uncached. seed=None uses ViennaPS random seeds."""
     t0 = time.perf_counter()
     try:
@@ -135,13 +153,14 @@ def evaluate(r: Recipe, seed: int | None, grid: float = 0.06, rays: int = 250) -
     sim_s = time.perf_counter() - t0
     return EvalResult(recipe=r, clipped=False, seed=seed, cached=False,
                       depth=m["depth"], bow=m["bow"], taper_deg=m["taper_deg"], cd_top=m["cd_top"],
-                      **score(m), profile=prof, sim_s=sim_s)
+                      **score(m, spec), profile=prof, sim_s=sim_s)
 
 
 class Objective:
     """The benchmark objective for one run. A fresh instance means a fresh cache (brief defects 1, 2)."""
 
-    def __init__(self, grid: float = 0.06, rays: int = 250):
+    def __init__(self, spec: Spec = SPECS["main"], grid: float = 0.06, rays: int = 250):
+        self.spec = spec
         self.grid = grid
         self.rays = rays
         self.cache: dict[Recipe, EvalResult] = {}
@@ -152,6 +171,6 @@ class Objective:
         hit = self.cache.get(recipe)
         if hit is not None:
             return replace(hit, cached=True, clipped=clipped)
-        res = replace(evaluate(recipe, recipe_seed(recipe), self.grid, self.rays), clipped=clipped)
+        res = replace(evaluate(recipe, recipe_seed(recipe), self.spec, self.grid, self.rays), clipped=clipped)
         self.cache[recipe] = res
         return res

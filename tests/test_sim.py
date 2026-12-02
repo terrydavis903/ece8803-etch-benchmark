@@ -7,12 +7,13 @@ import numpy as np
 import pytest
 
 from etchbench import runlog
-from etchbench.sim import (NAN_PENALTY, TRENCH_W, EvalResult, evaluate, metrics, recipe_seed, score,
-                           set_threads, simulate)
+from etchbench.sim import (NAN_PENALTY, SPECS, TRENCH_W, EvalResult, Spec, evaluate, metrics, recipe_seed,
+                           score, set_threads, simulate)
 from etchbench.space import clip_round
 
 MID = {"ion_flux": 12.0, "etchant_flux": 1800.0, "oxygen_flux": 100.0,
        "mean_ion_energy": 100.0, "ion_exponent": 200.0, "duration": 0.6}
+MAIN = SPECS["main"]
 
 
 def trench(wall_x):
@@ -43,19 +44,38 @@ def test_metrics_shallow_profile_is_nan():
 
 
 def test_score_nan_terms():
-    s = score(dict(depth=1.5, bow=float("nan"), taper_deg=float("nan"), cd_top=float("nan")))
+    s = score(dict(depth=1.5, bow=float("nan"), taper_deg=float("nan"), cd_top=float("nan")), MAIN)
     assert s["bow_pen"] == NAN_PENALTY and s["taper_pen"] == NAN_PENALTY
     assert s["loss"] == 2 * NAN_PENALTY
     assert s["failed"] is True and s["passed"] is False
-    s = score(dict(depth=float("nan"), bow=float("nan"), taper_deg=float("nan"), cd_top=float("nan")))
+    s = score(dict(depth=float("nan"), bow=float("nan"), taper_deg=float("nan"), cd_top=float("nan")), MAIN)
     assert s["loss"] == 3 * NAN_PENALTY and s["failed"] is True
 
 
 def test_score_notebook_values():
-    s = score(dict(depth=1.7441, bow=0.0847, taper_deg=-2.357, cd_top=0.4187))
+    s = score(dict(depth=1.7441, bow=0.0847, taper_deg=-2.357, cd_top=0.4187), MAIN)
     assert s == dict(loss=9.474, depth_err=4.88, bow_pen=3.23, taper_pen=1.36, passed=False, failed=False)
-    s = score(dict(depth=1.52, bow=0.01, taper_deg=-0.5, cd_top=0.4))
+    s = score(dict(depth=1.52, bow=0.01, taper_deg=-0.5, cd_top=0.4), MAIN)
     assert s["passed"] is True and s["failed"] is False
+
+
+def test_main_spec_values():
+    assert MAIN == Spec(depth=1.50, depth_tol=0.05, bow_max=0.020, taper_max=1.0)
+
+
+def test_score_follows_the_spec():
+    m = dict(depth=0.82, bow=0.01, taper_deg=-0.5, cd_top=0.4)
+    assert score(m, SPECS["shallow"])["passed"] is True
+    assert score(m, MAIN) == dict(loss=13.6, depth_err=13.6, bow_pen=0.0, taper_pen=0.0,
+                                  passed=False, failed=False)
+    loose = Spec(depth=1.5, depth_tol=0.05, bow_max=0.02, taper_max=3.0)
+    tapered = dict(depth=1.5, bow=0.01, taper_deg=2.0, cd_top=0.4)
+    assert score(tapered, loose)["passed"] is True and score(tapered, MAIN)["taper_pen"] == 1.0
+
+
+def test_infeasible_spec_is_out_of_reach():
+    # The deepest trench found in the knob bounds is 9.40 um (all-max drive, low O2, broad beam).
+    assert SPECS["infeasible"].depth - SPECS["infeasible"].depth_tol > 9.40
 
 
 def test_recipe_seed_stable_across_processes():

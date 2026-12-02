@@ -12,6 +12,7 @@ from claude_agent_sdk import (AssistantMessage, RateLimitEvent, RateLimitInfo, R
 
 from etchbench import agent, runlog
 from etchbench.runlog import RunSpec
+from etchbench.sim import SPECS
 from etchbench.space import clip_round
 
 SESSION = "sess-123"
@@ -42,7 +43,8 @@ class FakeResult:
 class FakeObjective:
     """Passes iff duration > 1.4; no ViennaPS."""
 
-    def __init__(self):
+    def __init__(self, spec=SPECS["main"]):
+        self.spec = spec
         self.cache = {}
 
     def __call__(self, raw):
@@ -210,3 +212,14 @@ def test_real_agent_smoke(tmp_path):
         runlog.paths(tmp_path, RunSpec("agent", 0, budget=3)).messages)
     init = next(m for m in messages if m["type"] == "system" and m["subtype"] == "init")
     assert init["tools"] == [agent.ALLOWED_TOOL]
+
+
+def test_corner_spec_reaches_prompt_objective_and_paths(tmp_path, offline):
+    seen = []
+    spec = RunSpec("agent", 0, budget=3, spec_name="shallow")
+    summary = agent.run_agent(spec, tmp_path, query_fn=fake_query(init_message(), success_message(), seen=seen))
+    _, options = seen[0]
+    assert "trench depth  = 0.8 +/- 0.05 um" in options.system_prompt
+    assert summary["spec"] == "shallow"
+    assert (tmp_path / "corner/shallow/runs/agent/agent-r00.summary.json").exists()
+    assert agent.system_prompt(SPECS["main"]).count("1.5 +/- 0.05 um") == 1

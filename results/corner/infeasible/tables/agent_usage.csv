@@ -1,0 +1,6 @@
+run_id,arm,num_turns,total_cost_usd,input_tokens,output_tokens,cache_creation_input_tokens,cache_read_input_tokens
+agent-r00,agent,13,0.15128670000000002,14,4413,7200,26214
+agent-r01,agent,14,0.14857930000000003,14,4514,6593,26857
+agent-r02,agent,12,0.1311449,12,4015,5794,21585
+agent-r03,agent,13,0.1478989,14,4630,6257,25295
+agent-r04,agent,13,0.15131950000000002,18,4633,6376,37258

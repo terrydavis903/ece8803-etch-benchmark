@@ -22,6 +22,7 @@ from etchbench.space import BOUNDS, KNOBS
 
 RESULTS = REPO / "results"
 RUNS = RESULTS / "runs"
+MAIN = sim.SPECS["main"]
 LIVE_ARMS = {"random": RandomSearch, "bo_scalar": BOScalar, "bo_con": BOConstrained}
 KNOB_LABELS = {
     "ion_flux": "Ion flux (10¹⁵ cm⁻² s⁻¹)",
@@ -51,8 +52,8 @@ def profile_figure(records: list[dict], arm: str) -> Figure:
     """The current call's profile over the spec box, with earlier calls in light gray."""
     fig = Figure(figsize=(4.6, 4.2))
     ax = fig.subplots()
-    lo, hi = sim.TARGET["depth"] - sim.TARGET["depth_tol"], sim.TARGET["depth"] + sim.TARGET["depth_tol"]
-    bow_x = sim.TRENCH_W / 2 + sim.TARGET["bow_max"]
+    lo, hi = MAIN.depth - MAIN.depth_tol, MAIN.depth + MAIN.depth_tol
+    bow_x = sim.TRENCH_W / 2 + MAIN.bow_max
     ax.axhspan(-hi, -lo, color=FILL, label="depth spec")
     for x in (-bow_x, bow_x):
         ax.axvline(x, color=GRAY, ls="--", lw=1, label="bow limit" if x > 0 else None)
@@ -200,9 +201,9 @@ def try_recipe(*values: float):
     """Simulate one recipe and score it against the spec, criterion by criterion."""
     res = sim.Objective()(dict(zip(KNOBS, values, strict=True)))
     rows = [
-        ("depth", res.depth, "µm", f"{sim.TARGET['depth']} ± {sim.TARGET['depth_tol']}", abs(res.depth - sim.TARGET['depth']) <= sim.TARGET['depth_tol']),
-        ("bow", res.bow, "µm", f"≤ {sim.TARGET['bow_max']}", res.bow <= sim.TARGET['bow_max']),
-        ("taper", res.taper_deg, "°", f"|taper| ≤ {sim.TARGET['taper_max']}", abs(res.taper_deg) <= sim.TARGET['taper_max']),
+        ("depth", res.depth, "µm", f"{MAIN.depth} ± {MAIN.depth_tol}", abs(res.depth - MAIN.depth) <= MAIN.depth_tol),
+        ("bow", res.bow, "µm", f"≤ {MAIN.bow_max}", res.bow <= MAIN.bow_max),
+        ("taper", res.taper_deg, "°", f"|taper| ≤ {MAIN.taper_max}", abs(res.taper_deg) <= MAIN.taper_max),
         ("top CD", res.cd_top, "µm", "not in spec (mask opening is 0.4)", None),
     ]
     table = pd.DataFrame(rows, columns=["metric", "value", "unit", "spec", "meets spec"])
@@ -227,8 +228,8 @@ def results_view():
 
 with gr.Blocks(title="Etch recipe benchmark") as demo:
     gr.Markdown("# Agent vs Bayesian optimization for etch recipes\n"
-                f"ViennaPS SF6/O2 trench etch. Spec: depth {sim.TARGET['depth']} ± {sim.TARGET['depth_tol']} µm, "
-                f"bow ≤ {sim.TARGET['bow_max']} µm, |taper| ≤ {sim.TARGET['taper_max']}°. "
+                f"ViennaPS SF6/O2 trench etch. Spec: depth {MAIN.depth} ± {MAIN.depth_tol} µm, "
+                f"bow ≤ {MAIN.bow_max} µm, |taper| ≤ {MAIN.taper_max}°. "
                 "Agent runs are replays of logged runs; this app never calls Claude.")
     with gr.Tab("Try a recipe"):
         gr.Markdown(SCOPE)

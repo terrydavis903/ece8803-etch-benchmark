@@ -21,6 +21,7 @@ class RunSpec:
     arm: str
     repeat: int
     budget: int = 50
+    spec_name: str = "main"  # key of sim.SPECS
 
     @property
     def run_id(self) -> str:
@@ -38,8 +39,13 @@ class RunPaths:
     messages: Path
 
 
+def spec_dir(out_dir: Path, spec_name: str) -> Path:
+    """The main spec owns out_dir; each corner-case spec gets out_dir/corner/<name>."""
+    return Path(out_dir) if spec_name == "main" else Path(out_dir) / "corner" / spec_name
+
+
 def paths(out_dir: Path, spec: RunSpec) -> RunPaths:
-    base = Path(out_dir) / "runs" / spec.arm / spec.run_id
+    base = spec_dir(out_dir, spec.spec_name) / "runs" / spec.arm / spec.run_id
     return RunPaths(records=base.with_name(base.name + ".jsonl"),
                     summary=base.with_name(base.name + ".summary.json"),
                     messages=base.with_name(base.name + ".messages.jsonl"))
@@ -120,7 +126,7 @@ def summarize(spec: RunSpec, records: list[dict], status: str, wall_s: float, **
     first_pass = next((r for r in records if r["passed"]), None)
     return dict(
         run_id=spec.run_id, arm=spec.arm, repeat=spec.repeat, seed=spec.seed, budget=spec.budget,
-        status=status, n_calls=len(records),
+        spec=spec.spec_name, status=status, n_calls=len(records),
         first_pass_call=first_pass["call"] if first_pass else None,
         best_loss=best["loss"] if best else None,
         best_recipe=best["recipe"] if best else None,

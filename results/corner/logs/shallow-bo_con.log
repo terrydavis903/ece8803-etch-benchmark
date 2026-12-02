@@ -1,0 +1,46 @@
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+C:\Users\choue\Desktop\ece8803-etch-benchmark\.venv\Lib\site-packages\torch\jit\_script.py:1485: FutureWarning: `torch.jit.script` is not supported in Python 3.14+ and may break. Please switch to `torch.compile` or `torch.export`.
+  warnings.warn(
+done bo_con-r00: n_calls=15 first_pass_call=15 best_loss=0.812
+done bo_con-r01: n_calls=22 first_pass_call=22 best_loss=0.7
+done bo_con-r02: n_calls=25 first_pass_call=25 best_loss=0.848
+done bo_con-r03: n_calls=13 first_pass_call=13 best_loss=0.75
+done bo_con-r04: n_calls=37 first_pass_call=37 best_loss=0.8
+done bo_con-r05: n_calls=31 first_pass_call=31 best_loss=0.668
+done bo_con-r06: n_calls=27 first_pass_call=27 best_loss=0.514
+done bo_con-r07: n_calls=26 first_pass_call=26 best_loss=0.717
+done bo_con-r08: n_calls=9 first_pass_call=9 best_loss=0.904
+done bo_con-r09: n_calls=28 first_pass_call=28 best_loss=0.287
+done bo_con-r10: n_calls=23 first_pass_call=23 best_loss=0.35
+done bo_con-r11: n_calls=25 first_pass_call=25 best_loss=0.849
+done bo_con-r12: n_calls=14 first_pass_call=14 best_loss=0.498
+done bo_con-r13: n_calls=10 first_pass_call=10 best_loss=0.99
+done bo_con-r14: n_calls=12 first_pass_call=12 best_loss=0.716
+done bo_con-r15: n_calls=13 first_pass_call=13 best_loss=0.136
+done bo_con-r16: n_calls=16 first_pass_call=16 best_loss=0.564
+done bo_con-r17: n_calls=19 first_pass_call=19 best_loss=0.306
+done bo_con-r18: n_calls=50 first_pass_call=None best_loss=0.252
+done bo_con-r19: n_calls=22 first_pass_call=22 best_loss=0.616
+done bo_con-r20: n_calls=44 first_pass_call=44 best_loss=0.507
+done bo_con-r21: n_calls=12 first_pass_call=12 best_loss=0.401
+done bo_con-r22: n_calls=19 first_pass_call=19 best_loss=0.288
+done bo_con-r23: n_calls=29 first_pass_call=29 best_loss=0.422
+done bo_con-r24: n_calls=22 first_pass_call=22 best_loss=0.742
+done bo_con-r25: n_calls=39 first_pass_call=39 best_loss=0.761
+done bo_con-r26: n_calls=16 first_pass_call=16 best_loss=0.616
+done bo_con-r27: n_calls=26 first_pass_call=26 best_loss=0.694
+done bo_con-r28: n_calls=12 first_pass_call=12 best_loss=0.594
+done bo_con-r29: n_calls=13 first_pass_call=13 best_loss=0.758

@@ -1,10 +1,11 @@
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from etchbench.optimizers import BOConstrained, BOScalar, RandomSearch
-from etchbench.sim import EvalResult, score
+from etchbench.optimizers import BOConstrained, BOScalar, RandomSearch, spec_constraints
+from etchbench.sim import SPECS, EvalResult, score
 from etchbench.space import BOUNDS, KNOBS, clip_round, to_unit
 
 
@@ -15,7 +16,7 @@ def fake_eval(raw, fail: bool = False) -> EvalResult:
     m = dict(depth=1.0 + u[5] + 0.3 * u[0], bow=0.05 * u[3], taper_deg=2.0 * (u[2] - 0.5), cd_top=0.4)
     if fail:
         m.update(bow=math.nan, taper_deg=math.nan, cd_top=math.nan)
-    return EvalResult(recipe=recipe, clipped=clipped, seed=0, cached=False, **m, **score(m),
+    return EvalResult(recipe=recipe, clipped=clipped, seed=0, cached=False, **m, **score(m, SPECS["main"]),
                       profile=np.empty((0, 2)), sim_s=0.0)
 
 
@@ -74,3 +75,18 @@ def test_failed_results_are_imputed_finite():
     assert abs(con.Y[4][2]) == max(abs(con.Y[i][2]) for i in (1, 2, 3))
     assert all(math.isfinite(v) for row in con.Y[1:] for v in row)
     assert in_bounds(con.ask()) and con.source == "acq"
+
+
+def test_constraints_follow_the_spec():
+    assert spec_constraints(SPECS["main"]) == {0: (1.45, 1.55), 1: (None, 0.02), 2: (-1.0, 1.0)}
+    lo, hi = spec_constraints(SPECS["shallow"])[0]
+    assert (lo, hi) == pytest.approx((0.75, 0.85))
+
+
+@pytest.mark.parametrize("spec_name, worst", [("shallow", 1.4), ("main", 0.3)])
+def test_depth_imputation_uses_the_spec_target(spec_name, worst):
+    # A failed depth takes the seen depth farthest from the spec's target: 1.4 for 0.80 um, 0.3 for 1.50 um.
+    con = BOConstrained(seed=0, spec=SPECS[spec_name])
+    con.Y = [[0.3, 0.01, 0.1], [1.4, 0.01, 0.1]]
+    res = fake_eval({k: lo for k, (lo, _) in BOUNDS.items()})
+    assert con._outcomes(replace(res, depth=math.nan))[0] == worst

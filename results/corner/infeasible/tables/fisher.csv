@@ -1,0 +1,7 @@
+arm_a,arm_b,n,k_a,N_a,k_b,N_b,p
+random,bo_con,12,0,30,0,30,1.0
+random,bo_con,50,0,30,0,30,1.0
+random,agent,12,0,30,0,5,1.0
+random,agent,50,0,30,0,5,1.0
+bo_con,agent,12,0,30,0,5,1.0
+bo_con,agent,50,0,30,0,5,1.0

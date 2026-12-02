@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 
 from etchbench import robust, runner
-from etchbench.runlog import ARMS
+from etchbench.runlog import ARMS, spec_dir
+from etchbench.sim import SPECS
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,6 +21,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--threads", type=int, default=4)
     run.add_argument("--out", type=Path, required=True)
     run.add_argument("--fresh", action="store_true")
+    run.add_argument("--spec", default="main", choices=SPECS,
+                     help="target spec; non-main specs write under OUT/corner/<spec>")
 
     rob = sub.add_parser("robust", help="re-evaluate each first-pass recipe with fresh random seeds")
     rob.add_argument("--arms", default=",".join(ARMS), help="comma-separated arms (default: all)")
@@ -31,11 +34,13 @@ def main(argv: list[str] | None = None) -> int:
     fig = sub.add_parser("figures", help="write every figure and table")
     fig.add_argument("--out", type=Path, required=True)
     fig.add_argument("--dest", type=Path)
+    fig.add_argument("--spec", default="main", choices=SPECS, help="read OUT/corner/<spec> for non-main specs")
 
     args = parser.parse_args(argv)
     if args.command == "run":
         return runner.run_matrix(args.arm, range(args.start, args.start + args.repeats), args.budget,
-                                 args.out, workers=args.workers, threads=args.threads, fresh=args.fresh)
+                                 args.out, workers=args.workers, threads=args.threads, fresh=args.fresh,
+                                 spec_name=args.spec)
     if args.command == "robust":
         arms = args.arms.split(",")
         unknown = [a for a in arms if a not in ARMS]
@@ -46,7 +51,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     from etchbench import analysis
 
-    for path in analysis.make_all(args.out, args.dest or args.out):
+    src = spec_dir(args.out, args.spec)
+    for path in analysis.make_all(src, args.dest or src, SPECS[args.spec]):
         print(path)
     return 0
 
