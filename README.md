@@ -56,6 +56,7 @@ Runs resume: a completed run is skipped. Agent runs execute serially. Wall-clock
 - H2 is falsified by the pre-specified rule: the KM curves never cross, so constrained BO never overtakes the agent. It reaches pass-rate parity by call 24.
 - Removing the causal hints from the tool description changes nothing (H3 falsified).
 - In 7 of 10 paired runs, `bo_warm` simply replays a passing recipe that the agent found within its first 5 calls.
+- Corner cases (exploratory; `run --spec shallow|infeasible`, then `figures --spec ...`, results in `results/corner/<spec>/`): on a 0.80 µm depth target the agent still led (median first pass 9 vs 22 calls for bo_con); on an unreachable 12 µm target all 5 agent runs stopped after 11–13 calls and reported the spec out of reach, while bo_con and random spent all 50.
 
 The 20-seed re-check (`results/tables/robust.csv`) gives a mean P̂(pass) of 0.815 for the hinted agent's recipes and 0.892 for bo_con's. The no-hints agent's mean is 0.885, the same as bo_con's to two decimals. See `report/main.pdf` for the full analysis.
 

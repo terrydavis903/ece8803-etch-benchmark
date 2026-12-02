@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TABLES = ROOT / "results" / "tables"
 FIGS = ROOT / "results" / "figures"
 RUNS = ROOT / "results" / "runs"
+CORNER = ROOT / "results" / "corner"
 ASSETS = ROOT / "slides" / "assets"
 OUT = ROOT / "slides" / "deck.pptx"
 
@@ -95,6 +96,48 @@ c_scalar_extra = (BUDGET - pr.loc["agent", "median_fp"]) * WAFER_COST
 trips = d_med / pr.loc["bo_con", "median_fp"]
 cost = use.groupby("arm").total_cost_usd.median()
 turns = use.groupby("arm").num_turns.median()
+
+
+# corner-case specs (exploratory): results/corner/<spec>/{tables,runs}
+CORNER_ARMS = ["random", "bo_con", "agent"]
+sh_pr = pd.read_csv(CORNER / "shallow" / "tables" / "pass_rates.csv").set_index("arm")
+sh_fis = pd.read_csv(CORNER / "shallow" / "tables" / "fisher.csv")
+sh_lr = pd.read_csv(CORNER / "shallow" / "tables" / "logrank.csv")
+inf_pr = pd.read_csv(CORNER / "infeasible" / "tables" / "pass_rates.csv").set_index("arm")
+inf_use = pd.read_csv(CORNER / "infeasible" / "tables" / "agent_usage.csv")
+
+
+def corner_summaries(spec, arm):
+    return [json.loads(p.read_text(encoding="utf-8"))
+            for p in sorted((CORNER / spec / "runs" / arm).glob("*.summary.json"))]
+
+
+def corner_max_depth(spec):
+    """Deepest trench any run logged under this spec."""
+    return max(r["depth_um"] for p in (CORNER / spec / "runs").glob("*/*.jsonl") if "messages" not in p.name
+               for r in map(json.loads, p.read_text(encoding="utf-8").splitlines())
+               if isinstance(r.get("depth_um"), (int, float)) and r["depth_um"] == r["depth_um"])
+
+
+def final_message(spec, run_id):
+    """First paragraph of the agent's closing summary."""
+    path = CORNER / spec / "runs" / "agent" / f"{run_id}.messages.jsonl"
+    result = [m["result"] for m in map(json.loads, path.read_text(encoding="utf-8").splitlines())
+              if isinstance(m.get("result"), str)][-1]
+    return result.split("\n\n")[0]
+
+
+def sh_k(arm, col):
+    return round(sh_pr.loc[arm, col] * sh_pr.loc[arm, "N"])
+
+
+sh_f12 = sh_fis[(sh_fis.arm_a == "bo_con") & (sh_fis.arm_b == "agent") & (sh_fis.n == 12)].iloc[0]
+sh_lr_con = sh_lr[(sh_lr.arm_a == "bo_con") & (sh_lr.arm_b == "agent")].p.iloc[0]
+sh_speedup = sh_pr.loc["bo_con", "median_fp"] / sh_pr.loc["agent", "median_fp"]
+inf_calls = {a: [r["n_calls"] for r in corner_summaries("infeasible", a)] for a in CORNER_ARMS}
+inf_passes = sum(round(inf_pr.loc[a, "pass50"] * inf_pr.loc[a, "N"]) for a in CORNER_ARMS)
+inf_quote = final_message("infeasible", "agent-r00")
+inf_deepest = corner_max_depth("infeasible")
 
 
 def k_usd(x):
@@ -418,12 +461,48 @@ text(s, 7.1, 4.3, 5.4, 0.55, "mean P̂(pass) of first-pass recipe", size=18, col
 text(s, 7.1, 5.1, 5.4, 0.6, f"Robust (P̂ ≥ 0.8): {n_robust['agent']}/{int(rob.loc['agent', 'runs'])} vs "
      f"{n_robust['bo_con']}/{int(rob.loc['bo_con', 'runs'])}", size=20, align=PP_ALIGN.CENTER)
 
-# ---------------------------------------------------------------- 10 failures and limits
+# ---------------------------------------------------------------- 10 corner cases
+s = new_slide(f"New spec, same story; impossible spec, the agent quits at call {np.median(inf_calls['agent']):g}", (
+    "Corner cases, added after the main study, so exploratory, not pre-specified. Same bow and taper limits, new "
+    "depth targets, run with the --spec flag. Shallow spec, depth 0.80 ± 0.05 µm, picked because 5 logged recipes "
+    "pass it and none of them is a main-spec winner. By call 50: agent "
+    f"{sh_k('agent', 'pass50')}/{int(sh_pr.loc['agent', 'N'])}, bo_con {sh_k('bo_con', 'pass50')}/"
+    f"{int(sh_pr.loc['bo_con', 'N'])}, random {sh_k('random', 'pass50')}/{int(sh_pr.loc['random', 'N'])}. Median "
+    f"first-pass call: agent {sh_pr.loc['agent', 'median_fp']:g} (CI {sh_pr.loc['agent', 'median_lo']:g}–"
+    f"{sh_pr.loc['agent', 'median_hi']:g}), bo_con {sh_pr.loc['bo_con', 'median_fp']:g} (CI "
+    f"{sh_pr.loc['bo_con', 'median_lo']:g}–{sh_pr.loc['bo_con', 'median_hi']:g}). By call 12: agent "
+    f"{sh_f12.k_b}/{sh_f12.N_b} vs bo_con {sh_f12.k_a}/{sh_f12.N_a}, Fisher p = {p_fmt(sh_f12.p)}; log-rank "
+    f"p = {p_fmt(sh_lr_con)}. On the main spec the medians were {med('agent')} and {med('bo_con')}, so both slowed "
+    f"down, but the agent's lead held at about {sh_speedup:.1f}×. Infeasible spec, depth 12.0 µm. The deepest "
+    "corner recipe in the knob bounds etches 9.40 µm, and no run here went deeper than "
+    f"{inf_deepest:.2f} µm. Zero passes anywhere, as expected. random and bo_con spent all "
+    f"{BUDGET} calls in every run ({len(inf_calls['random'])} and {len(inf_calls['bo_con'])} runs). All "
+    f"{len(inf_calls['agent'])} agent runs stopped after {min(inf_calls['agent'])}–{max(inf_calls['agent'])} calls "
+    f"and, without being told the spec might be unreachable, said so. Run r00: '{inf_quote}' It suggested a longer "
+    "etch, a Bosch-type cyclic process, or relaxing the depth to roughly 3–4 µm. List-price cost about "
+    f"${inf_use.total_cost_usd.median():.2f} per infeasible agent run. Small n: "
+    f"{int(sh_pr.loc['agent', 'N'])} and {len(inf_calls['agent'])} agent runs."),
+    tag="exploratory", tag_color=GOLD)
+for x, heading in [(0.6, "Shallow spec · depth 0.80 µm"), (6.85, "Infeasible spec · depth 12 µm")]:
+    panel(s, x, 1.65, 5.9, 4.0)
+    text(s, x, 1.85, 5.9, 0.5, heading, size=22, bold=True, align=PP_ALIGN.CENTER, space=0)
+callout(s, 0.7, 2.55, 2.75, f"{sh_pr.loc['agent', 'median_fp']:g}", "agent\nmedian first-pass call", TEAL, 72)
+callout(s, 3.65, 2.55, 2.75, f"{sh_pr.loc['bo_con', 'median_fp']:g}", "bo_con\nmedian first-pass call", NAVY, 72)
+text(s, 0.7, 4.85, 5.7, 0.6, f"By call 12: {sh_f12.k_b}/{sh_f12.N_b} vs {sh_f12.k_a}/{sh_f12.N_a} · "
+     f"log-rank p = {p_fmt(sh_lr_con)}", size=18, align=PP_ALIGN.CENTER, space=0)
+callout(s, 6.95, 2.55, 2.75, f"{np.median(inf_calls['agent']):g}", "agent calls, then\n“out of reach”", TEAL, 72)
+callout(s, 9.9, 2.55, 2.75, f"{BUDGET}", "bo_con and random\ncalls (every run)", NAVY, 72)
+text(s, 6.95, 4.85, 5.7, 0.6, f"{inf_passes} passes anywhere · deepest trench {inf_deepest:.1f} µm", size=18,
+     align=PP_ALIGN.CENTER, space=0)
+text(s, 0.6, 5.8, 12.1, 0.9, [f"“{inf_quote.split(' I stopped')[0]}”", "agent run r00, infeasible spec"],
+     size=18, color=GRAY, italic=True, align=PP_ALIGN.CENTER, space=2)
+
+# ---------------------------------------------------------------- 11 failures and limits
 s = new_slide("Failures were rare; scope and sample size limit the claims", (
     f"Failure modes. NaN bow or taper: random {fail.loc['random', 'failed_rate']:.1%}, bo_con "
     f"{fail.loc['bo_con', 'failed_rate']:.1%}, agent {fail.loc['agent', 'failed_rate']:.1%}. The budget gate "
     f"rejected {int(fail.loc[['agent', 'agent_nohints'], 'rejected'].sum())} agent call, after a pass. No recipes "
-    "were clipped. Limits: 2-D only; one spec; the grid is 0.06 µm against a 0.020 µm bow limit, so bow is "
+    "were clipped. Limits: 2-D only; one pre-specified spec, plus two exploratory corner specs; the grid is 0.06 µm against a 0.020 µm bow limit, so bow is "
     "quantized and the loss is piecewise flat. 10 agent repeats per arm give a lower Wilson bound of "
     f"{pr.loc['agent', 'pass12_lo']:.2f} at 10/10. One simulator, one model, and possible training-data "
     "familiarity with plasma-etch heuristics. The agent ran on a personal Claude Code subscription via OAuth, "
@@ -433,12 +512,12 @@ for i, arm in enumerate(["random", "bo_con", "agent"]):
             NAVY if arm != "agent" else TEAL, 60)
 box(s, 0.6, 3.75, 12.1, 0.03, fill=FILL)
 text(s, 0.6, 3.95, 12.1, 0.5, "Limits", size=22, bold=True, color=GRAY, space=0)
-text(s, 0.9, 4.5, 11.8, 2.2, ["2-D, one spec, one simulator, one model",
+text(s, 0.9, 4.5, 11.8, 2.2, ["2-D, one pre-specified spec, one simulator, one model",
                               "0.06 µm grid vs 0.020 µm bow limit",
                               f"{n_of('agent')} agent runs: Wilson lower bound {pr.loc['agent', 'pass12_lo']:.2f}"],
      size=22, space=10)
 
-# ---------------------------------------------------------------- 11 business impact
+# ---------------------------------------------------------------- 12 business impact
 s = new_slide(f"~{k_usd(c_con - c_agent)} and {d_med:g} days saved per recipe vs BO", (
     f"Every number here is an assumption applied to the measured medians, not a measurement. Assumption 1, from "
     f"Smith at TEL: one simulator call is about one test-wafer learning cycle, about {k_usd(WAFER_COST)}. Then the "
@@ -461,7 +540,7 @@ callout(s, 10.1, 2.6, 2.6, f"{trips:.0%}", "fewer learning cycles\nthan bo_con",
 text(s, 0.6, 5.35, 12.1, 0.6, f"Assumes 1 simulator call ≈ 1 test-wafer cycle ≈ {k_usd(WAFER_COST)} (Smith, TEL)",
      size=18, color=GRAY, align=PP_ALIGN.CENTER)
 
-# ---------------------------------------------------------------- 12 takeaways
+# ---------------------------------------------------------------- 13 takeaways
 s = new_slide("The agent buys speed, not pass rate or margin", (
     f"Three takeaways. One: the agent passed {frac('agent', 'pass50')} runs with median call {med('agent')}, with "
     f"and without hints. Two: bo_con passed {frac('bo_con', 'pass12')} by call 12 and {frac('bo_con', 'pass50')} "
