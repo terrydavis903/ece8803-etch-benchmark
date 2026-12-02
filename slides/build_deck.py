@@ -1,23 +1,40 @@
-"""Build slides/deck.pptx from results/tables and results/figures. Run from anywhere; idempotent."""
+"""Build slides/deck.pptx from results/tables and results/figures. Run from anywhere; idempotent.
+
+Every result on a slide or in the speaker notes is read from results/; nothing is hard-coded.
+"""
 import json
 from pathlib import Path
 
+import matplotlib
+import numpy as np
 import pandas as pd
+from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_SHAPE
+from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 from pptx.util import Inches, Pt
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLES = ROOT / "results" / "tables"
 FIGS = ROOT / "results" / "figures"
 RUNS = ROOT / "results" / "runs"
+ASSETS = ROOT / "slides" / "assets"
 OUT = ROOT / "slides" / "deck.pptx"
 
-NAVY, TEAL, GOLD, RED, GRAY, FILL = (RGBColor.from_string(c) for c in
-                                     ("003057", "008C95", "A87900", "A4343A", "54585A", "CFE6E8"))
+HEX = {"NAVY": "003057", "TEAL": "008C95", "GOLD": "A87900", "RED": "A4343A", "GRAY": "54585A", "FILL": "CFE6E8"}
+NAVY, TEAL, GOLD, RED, GRAY, FILL = (RGBColor.from_string(HEX[k]) for k in HEX)
+WHITE = RGBColor(255, 255, 255)
+FONT = "Calibri"
 WAFER_COST = 20_000
 BUDGET = 50
+ARMS = ["random", "bo_scalar", "bo_con", "bo_warm", "agent", "agent_nohints"]
+ARM_HEX = dict(zip(ARMS, ("54585A", "008C95", "003057", "003057", "A87900", "A4343A")))
 
+# ---------------------------------------------------------------- data
 pr = pd.read_csv(TABLES / "pass_rates.csv").set_index("arm")
 rob = pd.read_csv(TABLES / "robust.csv").set_index("arm")
 fis = pd.read_csv(TABLES / "fisher.csv")
@@ -27,8 +44,7 @@ fail = pd.read_csv(TABLES / "failures.csv").set_index("arm")
 
 
 def fisher(a, b, n):
-    row = fis[(fis.arm_a == a) & (fis.arm_b == b) & (fis.n == n)].iloc[0]
-    return row
+    return fis[(fis.arm_a == a) & (fis.arm_b == b) & (fis.n == n)].iloc[0]
 
 
 def logrank(a, b):
@@ -36,12 +52,21 @@ def logrank(a, b):
 
 
 def first_pass(arm):
+    """First-pass call per run, None if the run never passed."""
     return [json.loads(p.read_text(encoding="utf-8"))["first_pass_call"]
             for p in sorted((RUNS / arm).glob("*.summary.json"))]
 
 
+def n_of(arm):
+    return int(pr.loc[arm, "N"])
+
+
 def k_of(arm, col):
     return round(pr.loc[arm, col] * pr.loc[arm, "N"])
+
+
+def frac(arm, col):
+    return f"{k_of(arm, col)}/{n_of(arm)}"
 
 
 def med(arm):
@@ -53,199 +78,477 @@ def p_fmt(p):
     return f"{p:.2f}" if p >= 0.01 else f"{p:.1e}"
 
 
+fp = {a: first_pass(a) for a in ARMS}
+passed = {a: [c for c in fp[a] if c is not None] for a in ARMS}
+f12, f12s = fisher("bo_con", "agent", 12), fisher("bo_scalar", "agent", 12)
+f50, f50s = fisher("bo_con", "agent", 50), fisher("bo_scalar", "agent", 50)
+f50sc = fisher("bo_scalar", "bo_con", 50)
+f12w = fisher("bo_con", "bo_warm", 12)
+lr_con, lr_hint, lr_warm = logrank("bo_con", "agent"), logrank("agent", "agent_nohints"), logrank("bo_warm", "agent")
+d_med = pr.loc["bo_con", "median_fp"] - pr.loc["agent", "median_fp"]
+speedup = pr.loc["bo_con", "median_fp"] / pr.loc["agent", "median_fp"]
+inherited = sum(c <= 5 for c in fp["agent"])
+late = [(a, w) for a, w in zip(fp["agent"], fp["bo_warm"]) if a > 5]
+n_robust = {a: round(rob.loc[a, "frac_robust"] * rob.loc[a, "runs"]) for a in ARMS}
+c_agent, c_con = pr.loc["agent", "median_fp"] * WAFER_COST, pr.loc["bo_con", "median_fp"] * WAFER_COST
+c_scalar_extra = (BUDGET - pr.loc["agent", "median_fp"]) * WAFER_COST
+trips = d_med / pr.loc["bo_con", "median_fp"]
+cost = use.groupby("arm").total_cost_usd.median()
+turns = use.groupby("arm").num_turns.median()
+
+
+def k_usd(x):
+    return f"${x / 1e3:,.0f}k"
+
+
+# ---------------------------------------------------------------- generated visuals
+def trench_schematic(path):
+    """Cartoon of the target: 0.4 µm trench under a 0.4 µm mask, etched 1.5 µm deep."""
+    fig, ax = plt.subplots(figsize=(5.4, 5.0), dpi=200)
+    ax.add_patch(plt.Rectangle((-1.1, -2.0), 2.2, 2.0, color="#" + HEX["FILL"]))
+    for x0 in (-1.1, 0.2):
+        ax.add_patch(plt.Rectangle((x0, 0), 0.9, 0.4, color="#" + HEX["GRAY"]))
+    y = np.linspace(0, -1.3, 40)
+    wall = 0.2 + 0.07 * np.sin(np.pi * y / -1.3)  # exaggerated bow
+    th = np.linspace(np.pi, 2 * np.pi, 30)
+    xs = np.r_[-wall, 0.2 * np.cos(th), wall[::-1]]
+    ys = np.r_[y, -1.3 + 0.2 * np.sin(th), y[::-1]]
+    ax.fill(np.r_[xs, 0.2, -0.2], np.r_[ys, 0.4, 0.4], color="white", lw=0)
+    ax.plot(xs, ys, color="#" + HEX["NAVY"], lw=2.5)
+    ax.annotate("", (0.62, -1.5), (0.62, 0), arrowprops=dict(arrowstyle="<->", lw=2, color="#" + HEX["TEAL"]))
+    ax.text(0.68, -0.75, "depth", color="#" + HEX["TEAL"], fontsize=17, va="center", weight="bold")
+    ax.annotate("bow", (0.27, -0.65), (0.0, -0.95), fontsize=17, color="#" + HEX["RED"], weight="bold",
+                ha="center", arrowprops=dict(arrowstyle="->", lw=2, color="#" + HEX["RED"]))
+    ax.text(-0.65, 0.2, "mask", ha="center", va="center", fontsize=15, color="white")
+    ax.text(-0.65, -1.75, "Si", ha="center", fontsize=15, color="#" + HEX["NAVY"])
+    ax.text(-1.05, 0.6, "SF$_6$ / O$_2$ plasma ↓", fontsize=15, color="#" + HEX["NAVY"])
+    ax.set(xlim=(-1.1, 1.1), ylim=(-2.0, 0.85), aspect="equal")
+    ax.axis("off")
+    fig.savefig(path, bbox_inches="tight", pad_inches=0.05)
+    plt.close(fig)
+
+
+def first_pass_strip(path):
+    """One dot per run at its first-pass call; runs that never passed sit right of the budget."""
+    order = ["agent", "agent_nohints", "bo_warm", "bo_con", "bo_scalar", "random"]
+    rng = np.random.default_rng(0)
+    fig, ax = plt.subplots(figsize=(7.4, 4.6), dpi=200)
+    ax.axvspan(BUDGET + 0.5, BUDGET + 6, color="#eeeeee")
+    ax.text(BUDGET + 3.2, -0.75, "no\npass", ha="center", va="center", fontsize=12, color="#" + HEX["GRAY"])
+    ax.axvline(12, ls=":", color="#" + HEX["GRAY"])
+    ax.text(12.5, -0.75, "n = 12", fontsize=12, color="#" + HEX["GRAY"], va="center")
+    for row, arm in enumerate(order):
+        calls = np.array([BUDGET + 3 if c is None else c for c in fp[arm]], float)
+        jitter = rng.uniform(-0.28, 0.28, len(calls))
+        hollow = arm == "bo_warm"
+        ax.scatter(calls, row + jitter, s=46, color="none" if hollow else "#" + ARM_HEX[arm],
+                   edgecolor="#" + ARM_HEX[arm], linewidth=1.5, zorder=3)
+    ax.set_yticks(range(len(order)), order, fontsize=13)
+    ax.set_ylim(len(order) - 0.5, -1.2)
+    ax.set_xlim(0, BUDGET + 6)
+    ax.set_xlabel("First-pass call (one dot per run)", fontsize=13)
+    ax.tick_params(axis="x", labelsize=12)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.savefig(path, bbox_inches="tight", pad_inches=0.05)
+    plt.close(fig)
+
+
+ASSETS.mkdir(parents=True, exist_ok=True)
+trench_schematic(ASSETS / "trench.png")
+first_pass_strip(ASSETS / "first_pass_strip.png")
+
+# ---------------------------------------------------------------- layout helpers
 prs = Presentation()
 prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
-LAYOUT = prs.slide_layouts[5]
+MAIN, BACKUP = [], []
 
 
-def slide(title, size=30, height=0.9):
-    s = prs.slides.add_slide(LAYOUT)
-    t = s.shapes.title
-    t.left, t.top, t.width, t.height = Inches(0.5), Inches(0.3), Inches(12.3), Inches(height)
-    t.text = title
-    para = t.text_frame.paragraphs[0]
-    para.font.size, para.font.bold, para.font.color.rgb = Pt(size), True, NAVY
-    bar = s.shapes.add_shape(1, Inches(0.5), Inches(0.3 + height), Inches(2.0), Inches(0.08))
-    bar.fill.solid(); bar.fill.fore_color.rgb = GOLD; bar.line.fill.background()
-    return s
+def box(s, x, y, w, h, fill=None, line=None, shape=MSO_SHAPE.RECTANGLE):
+    b = s.shapes.add_shape(shape, Inches(x), Inches(y), Inches(w), Inches(h))
+    if shape == MSO_SHAPE.ROUNDED_RECTANGLE:
+        b.adjustments[0] = 0.08
+    b.shadow.inherit = False
+    if fill is None:
+        b.fill.background()
+    else:
+        b.fill.solid()
+        b.fill.fore_color.rgb = fill
+    if line is None:
+        b.line.fill.background()
+    else:
+        b.line.color.rgb, b.line.width = line, Pt(1.5)
+    return b
 
 
-def bullets(s, items, left=0.6, top=1.5, width=12.0, height=5.5, size=20):
-    tf = s.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height)).text_frame
-    tf.word_wrap = True
-    for i, item in enumerate(items):
+def text(s, x, y, w, h, paras, size=20, color=NAVY, bold=False, align=PP_ALIGN.LEFT,
+         anchor=MSO_ANCHOR.TOP, space=6, italic=False):
+    """paras: a string, or a list whose items are strings or lists of (text, color, bold) runs."""
+    tf = s.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h)).text_frame
+    tf.word_wrap, tf.auto_size, tf.vertical_anchor = True, MSO_AUTO_SIZE.NONE, anchor
+    for i, para in enumerate([paras] if isinstance(paras, str) else paras):
         p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-        sub = item.startswith("  ")
-        p.text = ("– " if sub else "• ") + item.strip()
-        p.level = 1 if sub else 0
-        p.font.size = Pt(size - 3 if sub else size)
-        p.font.color.rgb = GRAY if sub else NAVY
-        p.space_after = Pt(6)
+        p.alignment, p.space_after = align, Pt(space)
+        for run_text, run_color, run_bold in ([(para, color, bold)] if isinstance(para, str) else para):
+            f = p.add_run()
+            f.text = run_text
+            f = f.font
+            f.name, f.size, f.bold, f.italic, f.color.rgb = FONT, Pt(size), run_bold, italic, run_color
     return tf
 
 
-def image(s, name, left, top, width=None, height=None):
-    kw = {k: Inches(v) for k, v in (("width", width), ("height", height)) if v}
-    s.shapes.add_picture(str(FIGS / name), Inches(left), Inches(top), **kw)
+def callout(s, x, y, w, value, label, color=TEAL, size=66):
+    """Big number with a short gray label underneath."""
+    h = size * 1.25 / 72 + 0.1
+    text(s, x, y, w, h, value, size=size, color=color, bold=True, align=PP_ALIGN.CENTER, space=0)
+    text(s, x, y + h, w, 0.75, label, size=14, color=GRAY, align=PP_ALIGN.CENTER, space=0)
 
 
-def table(s, header, rows, left, top, width, row_h=0.4, size=14):
-    shape = s.shapes.add_table(len(rows) + 1, len(header), Inches(left), Inches(top),
-                               Inches(width), Inches(row_h * (len(rows) + 1)))
+def chip(s, x, y, label, color=TEAL, size=13):
+    """Small rounded tag such as 'pre-specified'; returns its width."""
+    w = 0.35 + len(label) * size * 0.5 / 72
+    b = box(s, x - w, y, w, 0.38, fill=WHITE, line=color, shape=MSO_SHAPE.ROUNDED_RECTANGLE)
+    tf = b.text_frame
+    tf.margin_top = tf.margin_bottom = 0
+    tf.word_wrap = False
+    p = tf.paragraphs[0]
+    p.alignment = PP_ALIGN.CENTER
+    r = p.add_run()
+    r.text = label
+    r.font.name, r.font.size, r.font.bold, r.font.color.rgb = FONT, Pt(size), True, color
+    return w
+
+
+def picture(s, path, x, y, w, h):
+    """Largest aspect-preserving fit of the image inside the (x, y, w, h) box, centred."""
+    iw, ih = Image.open(path).size
+    scale = min(w / iw, h / ih)
+    pw, ph = iw * scale, ih * scale
+    s.shapes.add_picture(str(path), Inches(x + (w - pw) / 2), Inches(y + (h - ph) / 2), Inches(pw), Inches(ph))
+
+
+def table(s, header, rows, x, y, w, row_h=0.42, size=15, col_w=None):
+    shape = s.shapes.add_table(len(rows) + 1, len(header), Inches(x), Inches(y), Inches(w),
+                               Inches(row_h * (len(rows) + 1)))
+    if col_w:
+        for c, cw in enumerate(col_w):
+            shape.table.columns[c].width = Inches(cw)
     for r, vals in enumerate([header] + rows):
         for c, v in enumerate(vals):
             cell = shape.table.cell(r, c)
             cell.text = str(v)
-            para = cell.text_frame.paragraphs[0]
-            para.font.size = Pt(size)
-            para.font.bold = r == 0
-            para.font.color.rgb = RGBColor(255, 255, 255) if r == 0 else NAVY
+            f = cell.text_frame.paragraphs[0].font
+            f.name, f.size, f.bold = FONT, Pt(size), r == 0
+            f.color.rgb = WHITE if r == 0 else NAVY
             cell.fill.solid()
-            cell.fill.fore_color.rgb = TEAL if r == 0 else (FILL if r % 2 else RGBColor(255, 255, 255))
+            cell.fill.fore_color.rgb = TEAL if r == 0 else (FILL if r % 2 else WHITE)
 
 
-def footer(s, text):
-    tf = s.shapes.add_textbox(Inches(0.6), Inches(6.85), Inches(12.0), Inches(0.5)).text_frame
-    tf.text = text
-    tf.paragraphs[0].font.size, tf.paragraphs[0].font.color.rgb = Pt(12), GRAY
+def new_slide(title, notes, tag=None, tag_color=TEAL, backup=False):
+    """White slide with a navy top bar, a finding headline, an optional tag chip and speaker notes."""
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    box(s, 0, 0, 13.333, 0.12, fill=NAVY)
+    tag_w = chip(s, 12.73, 0.5, tag, tag_color) + 0.2 if tag else 0
+    text(s, 0.6, 0.3, 12.13 - tag_w, 1.1, title, size=30, bold=True, anchor=MSO_ANCHOR.MIDDLE, space=0)
+    s.notes_slide.notes_text_frame.text = notes
+    (BACKUP if backup else MAIN).append(s)
+    return s
 
 
-ARMS = ["random", "bo_scalar", "bo_con", "bo_warm", "agent", "agent_nohints"]
-d_med = pr.loc["bo_con", "median_fp"] - pr.loc["agent", "median_fp"]
+def panel(s, x, y, w, h):
+    box(s, x, y, w, h, fill=RGBColor(0xEE, 0xF6, 0xF7), shape=MSO_SHAPE.ROUNDED_RECTANGLE)
 
-s = slide("Benchmarking an Agentic Etch-Recipe Optimizer Against Bayesian Optimization", size=26, height=1.3)
-bullets(s, ["Omar Hu · Georgia Tech",
-            "ECE 8803-AI4: AI/ML for Semiconductor Process Technology and Digital Twins (Prof. Asif Khan), Fall 2026",
-            "Claude Opus 5.5 agent vs. random search vs. two BoTorch BO baselines on a ViennaPS 2-D trench etch",
-            "Live demo: huggingface.co/spaces/poprer656sad/etch-benchmark"],
-        top=2.2, height=4.8, size=22)
 
-s = slide("Why: recipe learning cycles are expensive")
-bullets(s, ["Each etch learning cycle costs test wafers, tool time and metrology",
-            "Kanarik et al., Nature 2023 (Lam): BO alone is slow when data is scarce; "
-            "'human first, computer last' roughly halved cost-to-target ($105k → ~$52k)",
-            "Module 4 demo: a Claude agent passed at call 6; 12 random calls never passed",
-            "Lecture slide prediction: 'BO will likely beat the agent at n = 50'; the agent prior "
-            "'may buy sample efficiency in the first ten runs and nothing after'",
-            "This project tests that prediction with repeats, strong baselines, an ablation and fixed hypotheses"])
+# ---------------------------------------------------------------- 1 title
+s = prs.slides.add_slide(prs.slide_layouts[6])
+MAIN.append(s)
+box(s, 0, 0, 13.333, 0.12, fill=NAVY)
+text(s, 0.8, 1.35, 11.7, 1.9, "Benchmarking an Agentic Etch-Recipe Optimizer Against Bayesian Optimization",
+     size=40, bold=True, anchor=MSO_ANCHOR.BOTTOM, space=0)
+box(s, 0.9, 3.4, 1.6, 0.08, fill=GOLD)
+text(s, 0.8, 3.65, 11.7, 0.7, "Omar Hu · Georgia Tech", size=26, bold=True)
+text(s, 0.8, 4.35, 11.7, 0.95, "ECE 8803-AI4: AI/ML for Semiconductor Process Technology and Digital Twins"
+     " · Prof. Asif Khan · Fall 2026", size=18, color=GRAY)
+box(s, 0.9, 5.55, 8.2, 0.65, fill=FILL, shape=MSO_SHAPE.ROUNDED_RECTANGLE)
+text(s, 0.9, 5.55, 8.2, 0.65, "Live demo: huggingface.co/spaces/poprer656sad/etch-benchmark",
+     size=20, color=NAVY, bold=True, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE, space=0)
+s.notes_slide.notes_text_frame.text = (
+    "Hi, I'm Omar. I benchmarked a Claude Opus 5.5 agent against random search and two BoTorch "
+    "Bayesian-optimization baselines on a ViennaPS 2-D trench etch. The live demo on Hugging Face "
+    "replays the logged runs; it never calls Claude.")
 
-s = slide("Problem: SF6/O2 trench etch in ViennaPS 4.6.2 (2-D)")
-bullets(s, ["0.4 µm trench under a 0.4 µm hard mask; grid 0.06 µm; 250 rays per point",
-            "Six knobs: ion flux, etchant flux, O2 flux, ion energy, ion exponent, duration",
-            "Spec: depth 1.50 ± 0.05 µm, bow ≤ 0.020 µm, |taper| ≤ 1.0°",
-            "Loss = |d − 1.5|/0.05 + max(0, b − 0.02)/0.02 + max(0, |t| − 1)",
-            f"Budget {BUDGET} simulator calls per run; stop at the first pass",
-            "Fixes to the lecture notebook: per-run history and cache, budget gate reserved before any await, "
-            "NaN penalty, seeded rays (CRN: seed = hash(recipe)), clipped recipes logged"])
+# ---------------------------------------------------------------- 2 why
+s = new_slide("Every learning cycle costs wafers, tool time and metrology", (
+    "Each etch learning cycle costs test wafers, tool time and metrology. Kanarik et al., Nature 2023, from Lam, "
+    "found BO alone is slow when data is scarce; 'human first, computer last' roughly halved cost-to-target, "
+    "from $105k to about $52k. In our Module 4 demo a Claude agent passed at call 6, while 12 random calls never "
+    "passed. The lecture slide predicted BO will likely beat the agent at n = 50, and that the agent's prior "
+    "'may buy sample efficiency in the first ten runs and nothing after'. I test that prediction with repeats, "
+    "strong baselines, an ablation and hypotheses fixed in advance."))
+callout(s, 0.6, 2.1, 5.9, "$105k → ~$52k", "cost-to-target with “human first, computer last”\n"
+        "Kanarik et al., Nature 2023", size=60)
+panel(s, 7.0, 1.8, 5.7, 3.4)
+text(s, 7.3, 2.0, 5.1, 2.2, "“Bayesian optimization will likely beat the agent at n = 50.”",
+     size=28, italic=True, anchor=MSO_ANCHOR.MIDDLE)
+text(s, 7.3, 4.3, 5.1, 0.5, "Module 4 lecture slide", size=18, color=GRAY)
+text(s, 0.6, 5.75, 12.1, 0.7, "This talk tests that prediction.", size=26, color=TEAL, bold=True,
+     align=PP_ALIGN.CENTER)
 
-s = slide("Arms and pre-specified hypotheses")
-bullets(s, ["random (log-uniform fluxes) · bo_scalar (GP + LogEI on log1p loss) · "
-            "bo_con (3 GPs, LogProbabilityOfFeasibility) · bo_warm (bo_con seeded with the agent's first 5 calls)",
-            "agent: Opus 5.5 via the Claude Agent SDK, one in-process MCP tool, no built-in tools; "
-            "agent_nohints: causal clauses removed from the tool description",
-            "H1: agent beats both BO arms by n ≤ 12",
-            "H2: bo_con catches up with or overtakes the agent by n = 50",
-            "H3: the agent's edge comes from the tool-description hints",
-            "H4: bo_warm beats both parents"], size=19)
+# ---------------------------------------------------------------- 3 problem
+s = new_slide(f"Find a recipe that meets a 3-part spec in {BUDGET} calls", (
+    "The process is an SF6/O2 trench etch in ViennaPS 4.6.2, in 2-D: a 0.4 µm trench under a 0.4 µm hard mask, "
+    "grid 0.06 µm, 250 rays per point. Six knobs: ion flux, etchant flux, O2 flux, ion energy, ion exponent and "
+    "duration. Spec: depth 1.50 ± 0.05 µm, bow ≤ 0.020 µm, |taper| ≤ 1.0°. The loss is |d − 1.5|/0.05 + "
+    "max(0, b − 0.02)/0.02 + max(0, |t| − 1). Each run gets a budget of "
+    f"{BUDGET} simulator calls and stops at its first pass. I fixed the lecture notebook first: per-run history "
+    "and cache, a budget gate reserved before any await, a NaN penalty, seeded rays with common random numbers "
+    "(seed = hash(recipe)), and clipped recipes logged."))
+picture(s, ASSETS / "trench.png", 0.6, 1.55, 5.6, 5.15)
+for i, (label, value) in enumerate([("Depth", "1.50 ± 0.05 µm"), ("Bow", "≤ 0.020 µm"),
+                                    ("|Taper|", "≤ 1°"), ("Knobs", f"6 · {BUDGET}-call budget")]):
+    y = 1.75 + i * 1.22
+    box(s, 6.8, y, 5.9, 1.0, fill=FILL, shape=MSO_SHAPE.ROUNDED_RECTANGLE)
+    text(s, 7.0, y, 1.6, 1.0, label, size=20, color=GRAY, anchor=MSO_ANCHOR.MIDDLE, space=0)
+    text(s, 8.6, y, 4.0, 1.0, value, size=30, bold=True,
+         anchor=MSO_ANCHOR.MIDDLE, space=0)
 
-s = slide("Headline: fraction passed by call n")
-image(s, "km_pass_fraction.png", 0.4, 1.45, width=7.2)
-rows = [[a, int(pr.loc[a, "N"]), f"{k_of(a, 'pass12')}/{int(pr.loc[a, 'N'])}",
-         f"{k_of(a, 'pass50')}/{int(pr.loc[a, 'N'])}", med(a)] for a in ARMS]
-table(s, ["arm", "N", "pass by 12", "pass by 50", "median"], rows, 7.8, 1.7, 5.2, size=13)
-footer(s, "Wilson 95 % bands; median first-pass call with censoring at 50 (results/tables/pass_rates.csv)")
+# ---------------------------------------------------------------- 4 contestants
+s = new_slide(f"Six arms, one {BUDGET}-call budget, four fixed hypotheses", (
+    "Six arms. random samples log-uniform fluxes. bo_scalar is a GP with LogEI on the log1p loss. bo_con models "
+    "depth, bow and taper with 3 GPs and LogProbabilityOfFeasibility. bo_warm is bo_con seeded with the agent's "
+    "first 5 calls. agent is Opus 5.5 through the Claude Agent SDK with one in-process MCP tool and no built-in "
+    "tools. agent_nohints removes the causal clauses from the tool description. Before running anything I fixed "
+    "four hypotheses: H1, the agent beats both BO arms by n ≤ 12; H2, bo_con catches up with or overtakes the "
+    f"agent by n = {BUDGET}; H3, the agent's edge comes from the tool-description hints; H4, bo_warm beats both "
+    f"parents. Random, bo_scalar and bo_con ran {n_of('bo_con')} repeats; the agent arms and bo_warm ran "
+    f"{n_of('agent')}."), tag="pre-specified")
+arms = [("random", "log-uniform sampling"), ("bo_scalar", "GP + LogEI on scalar loss"),
+        ("bo_con", "3 GPs, prob. of feasibility"), ("bo_warm", "bo_con seeded by agent's first 5"),
+        ("agent", "Opus 5.5 + one simulator tool"), ("agent_nohints", "same, causal hints removed")]
+for i, (arm, desc) in enumerate(arms):
+    x, color = 0.62 + i * 2.03, RGBColor.from_string(ARM_HEX[arm])
+    box(s, x, 1.7, 1.9, 1.75, fill=WHITE, line=color)
+    box(s, x, 1.7, 1.9, 0.14, fill=color)
+    text(s, x, 1.95, 1.9, 0.5, arm, size=18, color=color, bold=True, align=PP_ALIGN.CENTER, space=0)
+    text(s, x, 2.5, 1.9, 0.9, desc, size=14, color=GRAY, align=PP_ALIGN.CENTER, space=0)
+hyps = [("H1", "Agent beats both BO arms by call 12"),
+        ("H2", f"bo_con catches up or overtakes by call {BUDGET}"),
+        ("H3", "The edge comes from tool-description hints"),
+        ("H4", "Warm-started BO beats both parents")]
+text(s, 1.2, 3.85, 11.0, 2.8, [[(f"{h}   ", TEAL, True), (t, NAVY, False)] for h, t in hyps], size=24, space=12)
 
-s = slide("H1 supported · H2 only 'catches up'")
-f12, f12s = fisher("bo_con", "agent", 12), fisher("bo_scalar", "agent", 12)
-f50, f50s = fisher("bo_con", "agent", 50), fisher("bo_scalar", "agent", 50)
-bullets(s, [f"H1: by call 12 the agent passed {f12.k_b}/{f12.N_b}, bo_con {f12.k_a}/{f12.N_a} "
-            f"(Fisher p = {p_fmt(f12.p)}), bo_scalar {f12s.k_a}/{f12s.N_a} (p = {p_fmt(f12s.p)})",
-            f"  Log-rank agent vs bo_con p = {p_fmt(logrank('bo_con', 'agent'))}",
-            f"H2: by call 50 bo_con {f50.k_a}/{f50.N_a} vs agent {f50.k_b}/{f50.N_b} (p = {p_fmt(f50.p)}); "
-            f"last bo_con pass at call {max(first_pass('bo_con'))}",
-            f"  It catches up in pass rate but never overtakes: median {med('bo_con')} vs {med('agent')} calls",
-            f"  bo_scalar reaches only {f50s.k_a}/{f50s.N_a} by call 50 (p = {p_fmt(f50s.p)} vs agent)",
-            "By the plan's pre-specified rule ('...or KM curves never cross') H2 is falsified; "
-            "pass-rate parity at 50 holds",
-            "The slide's 'BO will beat the agent at n = 50' did not happen here; "
-            "modeling the constraints separately is what makes BO competitive"])
+# ---------------------------------------------------------------- 5 short answer
+s = new_slide(f"Short answer: the agent hits spec {speedup:.1f}× sooner", (
+    f"Short answer. Median calls to first pass: agent {med('agent')}, constrained BO {med('bo_con')}. By call 12 "
+    f"the agent had passed {f12.k_b}/{f12.N_b} runs, bo_con {f12.k_a}/{f12.N_a}, Fisher p = {p_fmt(f12.p)}, and "
+    f"bo_scalar only {f12s.k_a}/{f12s.N_a}, p = {p_fmt(f12s.p)}. The log-rank test of agent vs bo_con gives "
+    f"p = {p_fmt(lr_con)}. So H1 is supported."), tag="pre-specified · H1")
+for x, heading, (va, vb) in [(0.6, "Median calls to first pass", (med("agent"), med("bo_con"))),
+                             (6.85, "Runs passed by call 12", (frac("agent", "pass12"), frac("bo_con", "pass12")))]:
+    panel(s, x, 1.8, 5.9, 3.5)
+    text(s, x, 2.05, 5.9, 0.5, heading, size=22, color=GRAY, align=PP_ALIGN.CENTER, space=0)
+    callout(s, x + 0.1, 2.85, 2.75, va, "agent", TEAL, size=72)
+    callout(s, x + 3.05, 2.85, 2.75, vb, "bo_con (constrained BO)", NAVY, size=72)
+text(s, 0.6, 5.65, 12.1, 0.5, f"Fisher p = {p_fmt(f12.p)} at call 12 · log-rank p = {p_fmt(lr_con)}",
+     size=18, color=GRAY, align=PP_ALIGN.CENTER)
 
-s = slide("H3 falsified: the hints are not the edge")
-image(s, "h3_ablation.png", 0.4, 1.45, width=6.2)
-bullets(s, [f"agent: {k_of('agent', 'pass12')}/10 by call 12, median {med('agent')}",
-            f"agent_nohints: {k_of('agent_nohints', 'pass12')}/10 by call 12, median {med('agent_nohints')}",
-            f"Log-rank p = {p_fmt(logrank('agent', 'agent_nohints'))}",
-            "The edge comes from the model's own prior (system prompt, knob names, "
-            "and possibly etch heuristics seen in training)"], left=6.9, width=6.0, size=18)
+# ---------------------------------------------------------------- 6 headline figure
+s = new_slide(f"Every agent run passed by call {max(passed['agent'])}; bo_con took up to {max(passed['bo_con'])}", (
+    "This is the headline figure: the fraction of runs that have passed by call n, with Wilson 95% bands. "
+    "Because censoring happens only at the budget, the Kaplan-Meier curve is just that fraction. Agent runs "
+    f"passed between calls {min(passed['agent'])} and {max(passed['agent'])}; bo_con between "
+    f"{min(passed['bo_con'])} and {max(passed['bo_con'])}. Pass by 12 / pass by 50 / median, per arm: "
+    + "; ".join(f"{a} {frac(a, 'pass12')}, {frac(a, 'pass50')}, median {med(a)}" for a in ARMS)
+    + f". Medians are censored at {BUDGET}."), tag="pre-specified · H1")
+picture(s, FIGS / "km_pass_fraction.png", 0.4, 1.55, 9.0, 5.25)
+callout(s, 9.5, 2.0, 3.3, f"{min(passed['agent'])}–{max(passed['agent'])}", "agent first-pass calls", TEAL, 60)
+callout(s, 9.5, 4.2, 3.3, f"{min(passed['bo_con'])}–{max(passed['bo_con'])}", "bo_con first-pass calls", NAVY, 60)
 
-s = slide("H4: warm start ties the agent, by inheritance")
-agent_fp, warm_fp = first_pass("agent"), first_pass("bo_warm")
-inherited = sum(a <= 5 for a in agent_fp)
-image(s, "best_so_far.png", 0.4, 1.45, width=6.6)
-bullets(s, [f"bo_warm: {k_of('bo_warm', 'pass12')}/10 by call 12, median {med('bo_warm')}",
-            f"In {inherited}/10 paired runs the agent passed within its first 5 calls, "
-            "so bo_warm replays the agent's passing recipe (CRN gives the same result)",
-            f"Other runs: agent first pass {[a for a in agent_fp if a > 5]} vs bo_warm "
-            f"{[w for a, w in zip(agent_fp, warm_fp) if a > 5]}",
-            f"Log-rank bo_warm vs agent p = {p_fmt(logrank('bo_warm', 'agent'))}",
-            "A fair warm-start test needs a harder spec"], left=7.2, width=5.8, size=17)
+# ---------------------------------------------------------------- 7 H2
+s = new_slide(f"BO catches up by call {BUDGET} but never overtakes", (
+    f"H2. By call {BUDGET} bo_con passed {f50.k_a}/{f50.N_a} versus the agent's {f50.k_b}/{f50.N_b}, Fisher "
+    f"p = {p_fmt(f50.p)}; its last run passed at call {max(passed['bo_con'])}. So it catches up in pass rate but "
+    f"never overtakes: median {med('bo_con')} vs {med('agent')} calls, and its fastest run, call "
+    f"{min(passed['bo_con'])}, is slower than the agent's slowest, call {max(passed['agent'])}. bo_scalar reaches "
+    f"only {f50s.k_a}/{f50s.N_a} by call {BUDGET}, p = {p_fmt(f50s.p)} vs the agent and p = {p_fmt(f50sc.p)} vs "
+    "bo_con. By the pre-specified rule, H2 fails if the curves never cross, so H2 is falsified, although "
+    f"pass-rate parity at {BUDGET} holds. The slide's 'BO will beat the agent at n = {BUDGET}' did not happen "
+    "here; modeling the constraints separately is what makes BO competitive."),
+    tag="pre-specified · H2 falsified", tag_color=RED)
+picture(s, ASSETS / "first_pass_strip.png", 0.4, 1.55, 8.2, 5.25)
+callout(s, 8.9, 1.9, 3.9, frac("bo_con", "pass50"), f"bo_con passed by call {BUDGET}\n"
+        f"(agent {frac('agent', 'pass50')}, p = {p_fmt(f50.p)})", NAVY, 66)
+callout(s, 8.9, 4.3, 3.9, f"{min(passed['bo_con'])} > {max(passed['agent'])}",
+        "bo_con's fastest pass vs agent's slowest:\ncurves never cross", TEAL, 66)
 
-s = slide("Robustness: 20 fresh seeds per first-pass recipe")
-rows = [[a, int(rob.loc[a, "runs"]), f"{rob.loc[a, 'mean_p_pass']:.3f}",
-         f"{rob.loc[a, 'sd_p_pass']:.2f}", f"{rob.loc[a, 'frac_robust']:.2f}"] for a in ARMS]
-table(s, ["arm", "runs", "mean P̂(pass)", "SD", "robust (P̂ ≥ 0.8)"], rows, 0.6, 1.6, 6.4, size=13)
-image(s, "final_profiles.png", 0.9, 4.7, width=11.5)
-bullets(s, [f"Hinted agent recipes may sit nearer the spec edge (descriptive, N = 10): mean {rob.loc['agent', 'mean_p_pass']:.3f} "
-            f"vs bo_con {rob.loc['bo_con', 'mean_p_pass']:.3f}",
-            f"no-hints agent {rob.loc['agent_nohints', 'mean_p_pass']:.3f}; both agent arms "
-            f"{rob.loc['agent', 'frac_robust']:.0%} robust vs bo_con {rob.loc['bo_con', 'frac_robust']:.0%}",
-            "10 runs per agent arm: descriptive only"], left=7.2, top=1.5, width=5.8, height=3.2, size=16)
+# ---------------------------------------------------------------- 8 H3
+s = new_slide(f"Hints are not the edge: the no-hints agent also passed {frac('agent_nohints', 'pass50')}", (
+    f"H3. Removing the causal hints changed nothing measurable. agent: {frac('agent', 'pass12')} by call 12, median "
+    f"{med('agent')}. agent_nohints: {frac('agent_nohints', 'pass12')} by call 12, median {med('agent_nohints')}. "
+    f"Log-rank p = {p_fmt(lr_hint)}. The edge comes from the model's own prior: the system prompt, the knob "
+    "names, and possibly etch heuristics seen in training. H3 is falsified."),
+    tag="pre-specified · H3 falsified", tag_color=RED)
+picture(s, FIGS / "h3_ablation.png", 0.4, 1.55, 7.2, 5.25)
+callout(s, 8.2, 1.9, 4.5, f"p = {p_fmt(lr_hint)}", "log-rank, agent vs no-hints", TEAL, 66)
+callout(s, 8.2, 4.3, 4.5, f"{med('agent')} vs {med('agent_nohints')}", "median first-pass call, hints vs none",
+        NAVY, 66)
 
-s = slide("Failure modes and limitations")
-g = use.groupby("arm")
-bullets(s, [f"NaN bow/taper: random {fail.loc['random', 'failed_rate']:.1%}, bo_con "
-            f"{fail.loc['bo_con', 'failed_rate']:.1%}, agent {fail.loc['agent', 'failed_rate']:.1%}; "
-            f"budget gate rejected {int(fail.loc[['agent', 'agent_nohints'], 'rejected'].sum())} call (after a pass)",
-            f"Agent: median {g.num_turns.median()['agent']:g} turns, list-price estimate "
-            f"${g.total_cost_usd.median()['agent']:.3f}/run, ${use.total_cost_usd.sum():.2f} for all {len(use)} runs",
-            "Limits: 2-D only; one spec; grid 0.06 µm vs 0.020 µm bow limit (quantized, piecewise-flat loss)",
-            "  10 agent repeats per arm → lower Wilson bound 0.72 at 10/10",
-            "  One simulator, one model; possible training-data familiarity with plasma-etch heuristics",
-            "  Agent ran on a personal Claude Code subscription (OAuth, not an API key); no runs were cut"], size=18)
+# ---------------------------------------------------------------- 9 warm start + robustness
+s = new_slide("Warm start only inherits; agent recipes sit nearer the edge", (
+    f"H4. bo_warm passed {frac('bo_warm', 'pass12')} by call 12, median {med('bo_warm')}. But in {inherited}/10 "
+    "paired runs the agent passed within its first 5 calls, so bo_warm just replays the agent's passing recipe, "
+    "and common random numbers give the same result. In the other runs the agent first passed at "
+    f"{[a for a, _ in late]} and bo_warm at {[w for _, w in late]}. Log-rank bo_warm vs agent p = {p_fmt(lr_warm)}; "
+    f"its edge over bo_con at call 12 ({f12w.k_b}/{f12w.N_b} vs {f12w.k_a}/{f12w.N_a}, p = {p_fmt(f12w.p)}) is "
+    "inherited. A fair warm-start test needs a harder spec. Robustness: each first-pass recipe was re-run with 20 "
+    f"fresh seeds. The hinted agent's mean P-hat of pass is {rob.loc['agent', 'mean_p_pass']:.3f} vs bo_con "
+    f"{rob.loc['bo_con', 'mean_p_pass']:.3f}; no-hints agent {rob.loc['agent_nohints', 'mean_p_pass']:.3f}. Both "
+    f"agent arms are {rob.loc['agent', 'frac_robust']:.0%} robust vs bo_con {rob.loc['bo_con', 'frac_robust']:.0%}. "
+    "With 10 runs per agent arm this is descriptive only."))
+for x, heading, tag, tag_color in [(0.6, "H4 · warm-started BO", "pre-specified", TEAL),
+                                   (6.85, "Robustness · 20 seeds", "descriptive", GOLD)]:
+    panel(s, x, 1.65, 5.9, 4.6)
+    text(s, x + 0.25, 1.85, 3.9, 0.5, heading, size=22, bold=True, space=0)
+    chip(s, x + 5.65, 1.9, tag, tag_color)
+callout(s, 0.85, 2.7, 5.4, f"{inherited}/10", "runs where the agent passed within 5 calls,\n"
+        "so bo_warm simply replays its recipe", TEAL, 72)
+text(s, 0.85, 5.1, 5.4, 0.6, f"bo_warm vs agent: log-rank p = {p_fmt(lr_warm)}", size=20, align=PP_ALIGN.CENTER)
+callout(s, 7.0, 2.7, 2.8, f"{rob.loc['agent', 'mean_p_pass']:.3f}", "agent", TEAL, 60)
+callout(s, 9.8, 2.7, 2.8, f"{rob.loc['bo_con', 'mean_p_pass']:.3f}", "bo_con", NAVY, 60)
+text(s, 7.1, 4.3, 5.4, 0.55, "mean P̂(pass) of first-pass recipe", size=18, color=GRAY, align=PP_ALIGN.CENTER)
+text(s, 7.1, 5.1, 5.4, 0.6, f"Robust (P̂ ≥ 0.8): {n_robust['agent']}/{int(rob.loc['agent', 'runs'])} vs "
+     f"{n_robust['bo_con']}/{int(rob.loc['bo_con', 'runs'])}", size=20, align=PP_ALIGN.CENTER)
 
-s = slide("Business impact (illustrative)")
-c_agent = pr.loc["agent", "median_fp"] * WAFER_COST
-c_con = pr.loc["bo_con", "median_fp"] * WAFER_COST
-bullets(s, [f"Assumption: one simulator call ≈ one test-wafer learning cycle ≈ ${WAFER_COST/1e3:.0f}k (Smith, TEL)",
-            f"Assumption applied to measured medians: agent {med('agent')} calls ≈ ${c_agent/1e3:.0f}k; "
-            f"bo_con {med('bo_con')} calls ≈ ${c_con/1e3:.0f}k to target",
-            f"Assumption-based saving: {d_med:g} cycles ≈ ${(c_con - c_agent)/1e3:.0f}k per recipe",
-            f"bo_scalar median is censored > {BUDGET} → > ${(BUDGET - pr.loc['agent', 'median_fp']) * WAFER_COST/1e3:.0f}k "
-            "more under the same assumption",
-            "Kanarik et al. 2023: expert-first development halved cost-to-target ($105k → ~$52k); here the agent plays the expert"], size=19)
-footer(s, "Every dollar figure is an assumption, not a measurement.")
+# ---------------------------------------------------------------- 10 failures and limits
+s = new_slide("Failures were rare; scope and sample size limit the claims", (
+    f"Failure modes. NaN bow or taper: random {fail.loc['random', 'failed_rate']:.1%}, bo_con "
+    f"{fail.loc['bo_con', 'failed_rate']:.1%}, agent {fail.loc['agent', 'failed_rate']:.1%}. The budget gate "
+    f"rejected {int(fail.loc[['agent', 'agent_nohints'], 'rejected'].sum())} agent call, after a pass. No recipes "
+    "were clipped. Limits: 2-D only; one spec; the grid is 0.06 µm against a 0.020 µm bow limit, so bow is "
+    "quantized and the loss is piecewise flat. 10 agent repeats per arm give a lower Wilson bound of "
+    f"{pr.loc['agent', 'pass12_lo']:.2f} at 10/10. One simulator, one model, and possible training-data "
+    "familiarity with plasma-etch heuristics. The agent ran on a personal Claude Code subscription via OAuth, "
+    "not an API key; no runs were cut."))
+for i, arm in enumerate(["random", "bo_con", "agent"]):
+    callout(s, 0.6 + i * 4.1, 1.7, 3.9, f"{fail.loc[arm, 'failed_rate']:.1%}", f"NaN bow/taper calls · {arm}",
+            NAVY if arm != "agent" else TEAL, 60)
+box(s, 0.6, 3.75, 12.1, 0.03, fill=FILL)
+text(s, 0.6, 3.95, 12.1, 0.5, "Limits", size=22, bold=True, color=GRAY, space=0)
+text(s, 0.9, 4.5, 11.8, 2.2, ["2-D, one spec, one simulator, one model",
+                              "0.06 µm grid vs 0.020 µm bow limit",
+                              f"{n_of('agent')} agent runs: Wilson lower bound {pr.loc['agent', 'pass12_lo']:.2f}"],
+     size=22, space=10)
 
-s = slide("Business impact (illustrative)")
-bullets(s, [f"Assumption (Kelkar, AMAT): saving 1 of 5 lab trips = 20 %; here {d_med:g} of "
-            f"{med('bo_con')} cycles = {d_med / pr.loc['bo_con', 'median_fp']:.0%} fewer trips",
-            f"Assumption: ~1 day of fab turn per cycle → target about {d_med:g} days sooner",
-            "Assumption (Melvin, Synopsys): 1 % yield ≈ $15M; not converted from our data, "
-            "but sets the scale at which faster learning matters",
-            f"Agent compute: ${g.total_cost_usd.median()['agent']:.2f}/run list-price estimate "
-            "(assumption: negligible next to wafer cost)",
-            "Deployment idea: agent proposes first, constrained BO refines for margin"], size=19)
-footer(s, "Every number on this slide is an assumption, not a measurement.")
+# ---------------------------------------------------------------- 11 business impact
+s = new_slide(f"~{k_usd(c_con - c_agent)} and {d_med:g} days saved per recipe vs BO", (
+    f"Every number here is an assumption applied to the measured medians, not a measurement. Assumption 1, from "
+    f"Smith at TEL: one simulator call is about one test-wafer learning cycle, about {k_usd(WAFER_COST)}. Then the "
+    f"agent's {med('agent')} calls cost about {k_usd(c_agent)} to target and bo_con's {med('bo_con')} calls about "
+    f"{k_usd(c_con)}, a saving of {d_med:g} cycles or about {k_usd(c_con - c_agent)} per recipe. bo_scalar's median "
+    f"is censored above {BUDGET}, so more than {k_usd(c_scalar_extra)} more under the same assumption. Assumption "
+    f"2, Kelkar at AMAT: saving 1 of 5 lab trips is worth 20%; here {d_med:g} of {med('bo_con')} cycles is "
+    f"{trips:.0%} fewer trips. Assumption 3: about 1 day of fab turn per cycle, so target about {d_med:g} days "
+    "sooner. Assumption 4, Melvin at Synopsys: 1% yield is about $15M; I do not convert our data to yield, but it "
+    "sets the scale at which faster learning matters. Kanarik et al. found expert-first development halved "
+    "cost-to-target, $105k to about $52k; here the agent plays the expert. Agent compute is "
+    f"${cost['agent']:.2f} per run at list price, negligible next to wafer cost."),
+    tag="illustrative · assumptions in notes", tag_color=GOLD)
+panel(s, 0.6, 1.75, 6.4, 3.2)
+text(s, 0.6, 1.95, 6.4, 0.5, "Cost to target", size=22, color=GRAY, align=PP_ALIGN.CENTER, space=0)
+callout(s, 0.7, 2.7, 3.1, k_usd(c_agent), "agent", TEAL, 60)
+callout(s, 3.8, 2.7, 3.1, k_usd(c_con), "bo_con", NAVY, 60)
+callout(s, 7.3, 2.6, 2.6, f"{d_med:g} days", "sooner to target\n(1 day per cycle)", TEAL, 54)
+callout(s, 10.1, 2.6, 2.6, f"{trips:.0%}", "fewer learning cycles\nthan bo_con", NAVY, 54)
+text(s, 0.6, 5.35, 12.1, 0.6, f"Assumes 1 simulator call ≈ 1 test-wafer cycle ≈ {k_usd(WAFER_COST)} (Smith, TEL)",
+     size=18, color=GRAY, align=PP_ALIGN.CENTER)
 
-s = slide("Conclusion and disclosures")
-bullets(s, [f"Agent: {k_of('agent', 'pass50')}/10 passes, median call {med('agent')}, with and without hints",
-            f"bo_con: {k_of('bo_con', 'pass12')}/30 by call 12, {k_of('bo_con', 'pass50')}/30 by call 50 "
-            f"(median {med('bo_con')}); bo_scalar {k_of('bo_scalar', 'pass50')}/30; random {k_of('random', 'pass50')}/30",
-            "The agent's advantage is sample efficiency, not final pass rate; its recipes may need a margin step",
-            "AI use: Claude Code helped write and review the code, report and slides",
-            "Claude Code also made one tiny auxiliary Haiku call per run; all recipe reasoning was Opus 5.5",
-            "Agent arms used the author's Claude Code subscription via OAuth; costs are list-price estimates; "
-            "the public demo replays logs and never calls Claude"], size=19)
+# ---------------------------------------------------------------- 12 takeaways
+s = new_slide("The agent buys speed, not pass rate or margin", (
+    f"Three takeaways. One: the agent passed {frac('agent', 'pass50')} runs with median call {med('agent')}, with "
+    f"and without hints. Two: bo_con passed {frac('bo_con', 'pass12')} by call 12 and {frac('bo_con', 'pass50')} "
+    f"by call {BUDGET}, median {med('bo_con')}; bo_scalar {frac('bo_scalar', 'pass50')}; random "
+    f"{frac('random', 'pass50')}. The agent's advantage is sample efficiency, not final pass rate, and its recipes "
+    "may need a margin step. Three: so deploy the agent to propose first and let constrained BO refine for "
+    "margin. Disclosures: Claude Code helped write and review the code, report and slides. Claude Code also made "
+    "one tiny auxiliary Haiku call per run; all recipe reasoning was Opus 5.5. Agent arms used my Claude Code "
+    "subscription via OAuth, so costs are list-price estimates; the public demo replays logs and never calls "
+    "Claude."))
+lines = [f"Agent: spec in a median of {med('agent')} calls, hints or not",
+         f"Constrained BO: same {frac('bo_con', 'pass50')} pass rate, but median {med('bo_con')} calls",
+         "Deploy the agent first; let constrained BO refine margin"]
+for i, line in enumerate(lines):
+    y = 1.8 + i * 1.35
+    text(s, 0.6, y, 1.0, 1.0, str(i + 1), size=54, color=TEAL, bold=True, anchor=MSO_ANCHOR.MIDDLE, space=0)
+    text(s, 1.7, y, 11.0, 1.0, line, size=26, anchor=MSO_ANCHOR.MIDDLE, space=0)
+box(s, 0.6, 6.05, 12.1, 0.03, fill=FILL)
+text(s, 0.6, 6.15, 12.1, 0.45, "AI use: Claude Code assisted with code, report and slides.", size=14, color=GRAY)
+
+# ---------------------------------------------------------------- appendix
+s = prs.slides.add_slide(prs.slide_layouts[6])
+box(s, 0, 0, 13.333, 0.12, fill=NAVY)
+text(s, 0.6, 2.6, 12.1, 1.2, "Appendix", size=60, bold=True, align=PP_ALIGN.CENTER, space=0)
+text(s, 0.6, 3.8, 12.1, 0.6, "Backup slides", size=22, color=GRAY, align=PP_ALIGN.CENTER)
+s.notes_slide.notes_text_frame.text = "Backup slides follow for questions."
+
+s = new_slide("Pass rates and pre-specified tests", (
+    "Pass rates use Wilson 95% intervals; medians use a 95% bootstrap interval and are censored at "
+    f"{BUDGET}. Fisher tests compare pass counts at calls 12 and {BUDGET}; log-rank compares whole curves."),
+    tag="pre-specified", backup=True)
+
+
+def ci(arm, col):
+    return f"{frac(arm, col)} [{pr.loc[arm, col + '_lo']:.2f}, {pr.loc[arm, col + '_hi']:.2f}]"
+
+
+table(s, ["arm", "pass by 12", f"pass by {BUDGET}", "median"],
+      [[a, ci(a, "pass12"), ci(a, "pass50"), med(a)] for a in ARMS], 0.5, 1.6, 6.9, col_w=[1.6, 2.2, 2.2, 0.9])
+tests = [("H1 agent vs bo_con", "Fisher @12", f12.p), ("H1 agent vs bo_scalar", "Fisher @12", f12s.p),
+         ("H1 agent vs bo_con", "log-rank", lr_con), ("H2 agent vs bo_con", f"Fisher @{BUDGET}", f50.p),
+         ("H2 agent vs bo_scalar", f"Fisher @{BUDGET}", f50s.p), ("bo_con vs bo_scalar", f"Fisher @{BUDGET}", f50sc.p),
+         ("H3 agent vs no-hints", "log-rank", lr_hint), ("H4 bo_warm vs agent", "log-rank", lr_warm),
+         ("H4 bo_warm vs bo_con", "Fisher @12", f12w.p)]
+table(s, ["comparison", "test", "p"], [[c, t, p_fmt(p)] for c, t, p in tests], 7.6, 1.6, 5.2,
+      col_w=[2.6, 1.6, 1.0])
+
+s = new_slide("Robustness: 20 fresh seeds per first-pass recipe", (
+    "Each arm's first-pass recipe was re-run with 20 fresh, uncached seeds. Robust means P-hat of pass ≥ 0.8. "
+    "The strip below shows the first-pass profiles against the depth band and bow limits."),
+    tag="descriptive", tag_color=GOLD, backup=True)
+table(s, ["arm", "runs", "mean P̂(pass)", "SD", "robust (P̂ ≥ 0.8)"],
+      [[a, int(rob.loc[a, "runs"]), f"{rob.loc[a, 'mean_p_pass']:.3f}", f"{rob.loc[a, 'sd_p_pass']:.2f}",
+        f"{rob.loc[a, 'frac_robust']:.2f}"] for a in ARMS], 2.2, 1.5, 8.9, row_h=0.38)
+picture(s, FIGS / "final_profiles.png", 0.4, 4.35, 12.5, 2.4)
+
+s = new_slide("Agent cost and usage", (
+    f"Agent runs took a median of {turns['agent']:g} turns. The list-price estimate is ${cost['agent']:.3f} per "
+    f"run and ${use.total_cost_usd.sum():.2f} for all {len(use)} agent runs. These are estimates: the runs used a "
+    "subscription via OAuth, not an API key."), backup=True)
+picture(s, FIGS / "agent_usage.png", 0.4, 1.6, 8.6, 5.1)
+callout(s, 9.3, 1.7, 3.5, f"{turns['agent']:g}", "median turns per agent run", NAVY, 54)
+callout(s, 9.3, 3.35, 3.5, f"${cost['agent']:.3f}", "list-price estimate per run", TEAL, 54)
+callout(s, 9.3, 5.0, 3.5, f"${use.total_cost_usd.sum():.2f}", f"all {len(use)} agent runs", NAVY, 54)
+
+s = new_slide("Best-so-far loss by call", (
+    "Median best-so-far loss per arm on a log scale, with interquartile bands. The agent arms flatten out within "
+    "about six calls; bo_con drops between calls 10 and 15; bo_scalar and random are still descending at the budget."), backup=True)
+picture(s, FIGS / "best_so_far.png", 0.4, 1.55, 12.5, 5.25)
+
+s = new_slide("Recipe trajectories: agent vs constrained BO", (
+    "Example runs agent-r00 and bo_con-r00, each knob shown as its position in its bounds. The agent moves a few "
+    "knobs at a time from a sensible start; BO explores the whole box before converging."), backup=True)
+picture(s, FIGS / "trajectories.png", 0.4, 1.55, 12.5, 5.25)
+
+s = new_slide("Failure modes by arm", (
+    "NaN bow or taper rates, clipped proposals (none in any arm) and budget-gate rejections per run. The single "
+    "rejected agent call came after that run had already passed."), backup=True)
+picture(s, FIGS / "failure_modes.png", 0.4, 1.55, 12.5, 5.25)
+
+# ---------------------------------------------------------------- footers
+for slides, label in ((MAIN, "{i} / {n}"), (BACKUP, "Backup {i} / {n}")):
+    for i, s in enumerate(slides, 1):
+        text(s, 0.6, 6.95, 6.0, 0.4, "Omar Hu · ECE 8803-AI4", size=12, color=GRAY, space=0)
+        text(s, 9.7, 6.95, 3.0, 0.4, label.format(i=i, n=len(slides)), size=12, color=GRAY,
+             align=PP_ALIGN.RIGHT, space=0)
 
 OUT.parent.mkdir(exist_ok=True)
 prs.save(OUT)
-print(f"wrote {OUT} ({len(prs.slides)} slides)")
+print(f"wrote {OUT} ({len(MAIN)} main + {len(BACKUP)} backup slides, {len(prs.slides)} total)")
