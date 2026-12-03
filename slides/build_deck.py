@@ -1,4 +1,5 @@
-"""Build slides/deck.pptx from results/tables and results/figures. Run from anywhere; idempotent.
+"""Build the draft deck slides/deck.pptx (gitignored; the final, hand-edited deck is
+slides/AI4_BAYESIAN_OPTIMIZATION.pptx) from results/tables and results/figures. Run from anywhere; idempotent.
 
 Every result on a slide or in the speaker notes is read from results/; nothing is hard-coded.
 """
@@ -14,6 +15,8 @@ from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 from pptx.util import Inches, Pt
+
+from etchbench.space import BOUNDS
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -33,6 +36,9 @@ FONT = "Calibri"
 WAFER_COST = 20_000
 BUDGET = 50
 ARMS = ["random", "bo_scalar", "bo_con", "bo_warm", "agent", "agent_nohints"]
+KNOB_TEXT = {"ion_flux": ("Ion flux", ""), "etchant_flux": ("SF₆ flux", ""), "oxygen_flux": ("O₂ flux", ""),
+             "mean_ion_energy": ("Ion energy", "eV"), "ion_exponent": ("Ion directionality", ""),
+             "duration": ("Etch time", "min")}
 ARM_HEX = dict(zip(ARMS, ("54585A", "008C95", "003057", "003057", "A87900", "A4343A")))
 
 # ---------------------------------------------------------------- data
@@ -363,21 +369,33 @@ s = new_slide(f"Six arms, one {BUDGET}-call budget, four fixed hypotheses", (
     "four hypotheses: H1, the agent beats both BO arms by n ≤ 12; H2, bo_con catches up with or overtakes the "
     f"agent by n = {BUDGET}; H3, the agent's edge comes from the tool-description hints; H4, bo_warm beats both "
     f"parents. Random, bo_scalar and bo_con ran {n_of('bo_con')} repeats; the agent arms and bo_warm ran "
-    f"{n_of('agent')}."), tag="pre-specified")
+    f"{n_of('agent')}. Every arm, on every spec, tunes the same six ViennaPS inputs within the same bounds: "
+    + "; ".join(f"{name} {BOUNDS[k][0]:g} to {BOUNDS[k][1]:g} {unit}".rstrip() for k, (name, unit) in KNOB_TEXT.items())
+    + ". Fluxes are in units of 10^15 per cm² per second."), tag="pre-specified")
 arms = [("random", "log-uniform sampling"), ("bo_scalar", "GP + LogEI on scalar loss"),
         ("bo_con", "3 GPs, prob. of feasibility"), ("bo_warm", "bo_con seeded by agent's first 5"),
         ("agent", "Opus 5.5 + one simulator tool"), ("agent_nohints", "same, causal hints removed")]
 for i, (arm, desc) in enumerate(arms):
     x, color = 0.62 + i * 2.03, RGBColor.from_string(ARM_HEX[arm])
-    box(s, x, 1.7, 1.9, 1.75, fill=WHITE, line=color)
-    box(s, x, 1.7, 1.9, 0.14, fill=color)
-    text(s, x, 1.95, 1.9, 0.5, arm, size=18, color=color, bold=True, align=PP_ALIGN.CENTER, space=0)
-    text(s, x, 2.5, 1.9, 0.9, desc, size=14, color=GRAY, align=PP_ALIGN.CENTER, space=0)
+    box(s, x, 1.55, 1.9, 1.4, fill=WHITE, line=color)
+    box(s, x, 1.55, 1.9, 0.14, fill=color)
+    text(s, x, 1.75, 1.9, 0.45, arm, size=18, color=color, bold=True, align=PP_ALIGN.CENTER, space=0)
+    text(s, x, 2.2, 1.9, 0.7, desc, size=14, color=GRAY, align=PP_ALIGN.CENTER, space=0)
+text(s, 0.62, 3.1, 12.1, 0.4, "Every arm, every spec: the same 6 ViennaPS inputs (fluxes in 10¹⁵ cm⁻² s⁻¹)",
+     size=16, bold=True, color=GRAY, space=0)
+for i, (k, (name, unit)) in enumerate(KNOB_TEXT.items()):
+    x = 0.62 + i * 2.03
+    box(s, x, 3.5, 1.9, 1.05, fill=FILL, shape=MSO_SHAPE.ROUNDED_RECTANGLE)
+    text(s, x, 3.58, 1.9, 0.45, name, size=15, bold=True, align=PP_ALIGN.CENTER, space=0)
+    text(s, x, 4.03, 1.9, 0.45, f"{BOUNDS[k][0]:g}–{BOUNDS[k][1]:g} {unit}".rstrip(), size=14, color=GRAY,
+         align=PP_ALIGN.CENTER, space=0)
 hyps = [("H1", "Agent beats both BO arms by call 12"),
         ("H2", f"bo_con catches up or overtakes by call {BUDGET}"),
         ("H3", "The edge comes from tool-description hints"),
         ("H4", "Warm-started BO beats both parents")]
-text(s, 1.2, 3.85, 11.0, 2.8, [[(f"{h}   ", TEAL, True), (t, NAVY, False)] for h, t in hyps], size=24, space=12)
+for i, (h, t) in enumerate(hyps):
+    text(s, 0.9 + (i % 2) * 6.1, 4.85 + (i // 2) * 0.75, 5.9, 0.7, [[(f"{h}   ", TEAL, True), (t, NAVY, False)]],
+         size=20, space=0)
 
 # ---------------------------------------------------------------- 5 short answer
 s = new_slide(f"Short answer: the agent hits spec {speedup:.1f}× sooner", (
@@ -436,7 +454,7 @@ callout(s, 8.2, 4.3, 4.5, f"{med('agent')} vs {med('agent_nohints')}", "median f
         NAVY, 66)
 
 # ---------------------------------------------------------------- 9 warm start + robustness
-s = new_slide("Warm start only inherits; agent recipes sit nearer the edge", (
+s = new_slide("Seeding BO with the agent adds nothing; agent recipes are a bit less robust", (
     f"H4. bo_warm passed {frac('bo_warm', 'pass12')} by call 12, median {med('bo_warm')}. But in {inherited}/10 "
     "paired runs the agent passed within its first 5 calls, so bo_warm just replays the agent's passing recipe, "
     "and common random numbers give the same result. In the other runs the agent first passed at "
@@ -447,22 +465,24 @@ s = new_slide("Warm start only inherits; agent recipes sit nearer the edge", (
     f"{rob.loc['bo_con', 'mean_p_pass']:.3f}; no-hints agent {rob.loc['agent_nohints', 'mean_p_pass']:.3f}. Both "
     f"agent arms are {rob.loc['agent', 'frac_robust']:.0%} robust vs bo_con {rob.loc['bo_con', 'frac_robust']:.0%}. "
     "With 10 runs per agent arm this is descriptive only."))
-for x, heading, tag, tag_color in [(0.6, "H4 · warm-started BO", "pre-specified", TEAL),
-                                   (6.85, "Robustness · 20 seeds", "descriptive", GOLD)]:
-    panel(s, x, 1.65, 5.9, 4.6)
-    text(s, x + 0.25, 1.85, 3.9, 0.5, heading, size=22, bold=True, space=0)
-    chip(s, x + 5.65, 1.9, tag, tag_color)
-callout(s, 0.85, 2.7, 5.4, f"{inherited}/10", "runs where the agent passed within 5 calls,\n"
-        "so bo_warm simply replays its recipe", TEAL, 72)
-text(s, 0.85, 5.1, 5.4, 0.6, f"bo_warm vs agent: log-rank p = {p_fmt(lr_warm)}", size=20, align=PP_ALIGN.CENTER)
-callout(s, 7.0, 2.7, 2.8, f"{rob.loc['agent', 'mean_p_pass']:.3f}", "agent", TEAL, 60)
-callout(s, 9.8, 2.7, 2.8, f"{rob.loc['bo_con', 'mean_p_pass']:.3f}", "bo_con", NAVY, 60)
-text(s, 7.1, 4.3, 5.4, 0.55, "mean P̂(pass) of first-pass recipe", size=18, color=GRAY, align=PP_ALIGN.CENTER)
-text(s, 7.1, 5.1, 5.4, 0.6, f"Robust (P̂ ≥ 0.8): {n_robust['agent']}/{int(rob.loc['agent', 'runs'])} vs "
-     f"{n_robust['bo_con']}/{int(rob.loc['bo_con', 'runs'])}", size=20, align=PP_ALIGN.CENTER)
+for x, heading, tag, tag_color in [(0.6, "Does warm-starting BO help? (H4)", "pre-specified", TEAL),
+                                   (6.85, "Do winning recipes survive new noise?", "descriptive", GOLD)]:
+    panel(s, x, 1.65, 5.9, 4.75)
+    text(s, x + 0.25, 1.85, 5.4, 0.5, heading, size=21, bold=True, space=0)
+    chip(s, x + 5.65, 2.4, tag, tag_color)
+callout(s, 0.85, 2.85, 5.4, f"{inherited} of 10", "agent runs had already passed inside the 5 calls\n"
+        "handed to BO, so BO just re-ran the winning recipe", TEAL, 66)
+text(s, 0.85, 5.15, 5.4, 1.0, [f"bo_warm ≈ agent (log-rank p = {p_fmt(lr_warm)})",
+                               "Not a fair test of H4: needs a harder spec"], size=18, align=PP_ALIGN.CENTER, space=4)
+callout(s, 7.0, 2.85, 2.8, f"{rob.loc['agent', 'mean_p_pass']:.0%}", "agent", TEAL, 60)
+callout(s, 9.8, 2.85, 2.8, f"{rob.loc['bo_con', 'mean_p_pass']:.0%}", "bo_con", NAVY, 60)
+text(s, 7.1, 4.4, 5.4, 0.7, "average pass rate when each winning recipe\nis re-run with 20 new random seeds",
+     size=16, color=GRAY, align=PP_ALIGN.CENTER, space=0)
+text(s, 7.1, 5.3, 5.4, 0.9, f"Passed ≥ 16 of 20 reruns: agent {n_robust['agent']}/{int(rob.loc['agent', 'runs'])}, "
+     f"bo_con {n_robust['bo_con']}/{int(rob.loc['bo_con', 'runs'])}", size=18, align=PP_ALIGN.CENTER, space=0)
 
 # ---------------------------------------------------------------- 10 corner cases
-s = new_slide(f"New spec, same story; impossible spec, the agent quits at call {np.median(inf_calls['agent']):g}", (
+s = new_slide(f"Shallower target: agent still ~{sh_speedup:.1f}× faster. Impossible target: agent says so and stops", (
     "Corner cases, added after the main study, so exploratory, not pre-specified. Same bow and taper limits, new "
     "depth targets, run with the --spec flag. Shallow spec, depth 0.80 ± 0.05 µm, picked because 5 logged recipes "
     "pass it and none of them is a main-spec winner. By call 50: agent "
@@ -486,19 +506,19 @@ s = new_slide(f"New spec, same story; impossible spec, the agent quits at call {
 for x, heading in [(0.6, "Shallow spec · depth 0.80 µm"), (6.85, "Infeasible spec · depth 12 µm")]:
     panel(s, x, 1.65, 5.9, 4.0)
     text(s, x, 1.85, 5.9, 0.5, heading, size=22, bold=True, align=PP_ALIGN.CENTER, space=0)
-callout(s, 0.7, 2.55, 2.75, f"{sh_pr.loc['agent', 'median_fp']:g}", "agent\nmedian first-pass call", TEAL, 72)
-callout(s, 3.65, 2.55, 2.75, f"{sh_pr.loc['bo_con', 'median_fp']:g}", "bo_con\nmedian first-pass call", NAVY, 72)
-text(s, 0.7, 4.85, 5.7, 0.6, f"By call 12: {sh_f12.k_b}/{sh_f12.N_b} vs {sh_f12.k_a}/{sh_f12.N_a} · "
-     f"log-rank p = {p_fmt(sh_lr_con)}", size=18, align=PP_ALIGN.CENTER, space=0)
-callout(s, 6.95, 2.55, 2.75, f"{np.median(inf_calls['agent']):g}", "agent calls, then\n“out of reach”", TEAL, 72)
-callout(s, 9.9, 2.55, 2.75, f"{BUDGET}", "bo_con and random\ncalls (every run)", NAVY, 72)
-text(s, 6.95, 4.85, 5.7, 0.6, f"{inf_passes} passes anywhere · deepest trench {inf_deepest:.1f} µm", size=18,
+callout(s, 0.7, 2.55, 2.75, f"{sh_pr.loc['agent', 'median_fp']:g}", "agent: median calls\nto first pass", TEAL, 72)
+callout(s, 3.65, 2.55, 2.75, f"{sh_pr.loc['bo_con', 'median_fp']:g}", "bo_con: median calls\nto first pass", NAVY, 72)
+text(s, 0.7, 4.85, 5.7, 0.6, f"Passed by call 12: agent {sh_f12.k_b}/{sh_f12.N_b} runs, "
+     f"bo_con {sh_f12.k_a}/{sh_f12.N_a}", size=18, align=PP_ALIGN.CENTER, space=0)
+callout(s, 6.95, 2.55, 2.75, f"{np.median(inf_calls['agent']):g}", "agent: calls before\nsaying “out of reach”", TEAL, 72)
+callout(s, 9.9, 2.55, 2.75, f"{BUDGET}", "bo_con and random:\nused the whole budget", NAVY, 72)
+text(s, 6.95, 4.85, 5.7, 0.6, f"{inf_passes} passes (none possible): deepest trench {inf_deepest:.1f} µm", size=18,
      align=PP_ALIGN.CENTER, space=0)
 text(s, 0.6, 5.8, 12.1, 0.9, [f"“{inf_quote.split(' I stopped')[0]}”", "agent run r00, infeasible spec"],
      size=18, color=GRAY, italic=True, align=PP_ALIGN.CENTER, space=2)
 
 # ---------------------------------------------------------------- 11 failures and limits
-s = new_slide("Failures were rare; scope and sample size limit the claims", (
+s = new_slide("Limits: one 2-D simulator, one model, 10 agent runs", (
     f"Failure modes. NaN bow or taper: random {fail.loc['random', 'failed_rate']:.1%}, bo_con "
     f"{fail.loc['bo_con', 'failed_rate']:.1%}, agent {fail.loc['agent', 'failed_rate']:.1%}. The budget gate "
     f"rejected {int(fail.loc[['agent', 'agent_nohints'], 'rejected'].sum())} agent call, after a pass. No recipes "
@@ -507,15 +527,20 @@ s = new_slide("Failures were rare; scope and sample size limit the claims", (
     f"{pr.loc['agent', 'pass12_lo']:.2f} at 10/10. One simulator, one model, and possible training-data "
     "familiarity with plasma-etch heuristics. The agent ran on a personal Claude Code subscription via OAuth, "
     "not an API key; no runs were cut."))
-for i, arm in enumerate(["random", "bo_con", "agent"]):
-    callout(s, 0.6 + i * 4.1, 1.7, 3.9, f"{fail.loc[arm, 'failed_rate']:.1%}", f"NaN bow/taper calls · {arm}",
-            NAVY if arm != "agent" else TEAL, 60)
-box(s, 0.6, 3.75, 12.1, 0.03, fill=FILL)
-text(s, 0.6, 3.95, 12.1, 0.5, "Limits", size=22, bold=True, color=GRAY, space=0)
-text(s, 0.9, 4.5, 11.8, 2.2, ["2-D, one pre-specified spec, one simulator, one model",
-                              "0.06 µm grid vs 0.020 µm bow limit",
-                              f"{n_of('agent')} agent runs: Wilson lower bound {pr.loc['agent', 'pass12_lo']:.2f}"],
-     size=22, space=10)
+limits = [("2-D, one simulator, one spec", "May not transfer to 3-D or a real chamber"),
+          ("0.06 µm grid vs 0.020 µm bow limit", "Bow takes only a few values, so small knob\nchanges often do nothing"),
+          (f"{n_of('agent')} agent runs per arm", f"10/10 passing only shows the true pass rate\n"
+           f"is ≥ {pr.loc['agent', 'pass12_lo']:.0%} (95% confidence)")]
+for i, (claim, meaning) in enumerate(limits):
+    x = 0.6 + i * 4.1
+    panel(s, x, 1.75, 3.9, 3.3)
+    text(s, x + 0.2, 1.95, 3.5, 1.1, claim, size=22, bold=True, align=PP_ALIGN.CENTER, space=0)
+    text(s, x + 0.2, 3.3, 3.5, 1.6, meaning, size=17, color=GRAY, align=PP_ALIGN.CENTER, space=0)
+text(s, 0.6, 5.5, 12.1, 0.9, [f"Simulator crashes (NaN bow/taper) were rare: random {fail.loc['random', 'failed_rate']:.1%}, "
+                              f"bo_con {fail.loc['bo_con', 'failed_rate']:.1%}, agent 0 of "
+                              f"{int(fail.loc['agent', 'n_calls'])} calls",
+                              "Also: one LLM, which may have seen etch heuristics in training"],
+     size=18, color=GRAY, align=PP_ALIGN.CENTER, space=4)
 
 # ---------------------------------------------------------------- 12 business impact
 s = new_slide(f"~{k_usd(c_con - c_agent)} and {d_med:g} days saved per recipe vs BO", (

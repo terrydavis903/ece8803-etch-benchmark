@@ -63,7 +63,7 @@ The 20-seed re-check (`results/tables/robust.csv`) gives a mean P̂(pass) of 0.8
 ## Deliverables
 
 - Report: `report/main.tex` (IEEEtran; `main.pdf` built with tectonic 0.17.0).
-- Slides: `slides/deck.pptx`, built by `slides/build_deck.py` from `results/`.
+- Slides: `slides/AI4_BAYESIAN_OPTIMIZATION.pptx` (final). `slides/build_deck.py` generates the draft `slides/deck.pptx` from `results/`.
 - Walkthrough notebook: `notebooks/walkthrough.ipynb`.
 - Demo: [Hugging Face Space](https://huggingface.co/spaces/poprer656sad/etch-benchmark). It replays the saved agent logs and runs random search and BO live.
 
