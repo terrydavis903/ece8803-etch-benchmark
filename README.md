@@ -69,7 +69,6 @@ The 20-seed re-check (`results/tables/robust.csv`) gives a mean P̂(pass) of 0.8
 
 ## AI use and subscription disclosure
 
-- Claude Code was used to write and review the code, the report and the slides.
 - The agent arms ran on the author's personal Claude Code subscription through OAuth, not an API key, as a personal research script.
 - The `total_cost_usd` values in `results/` are list-price estimates reported by the SDK, not bills.
 - The public demo never calls Claude.
